@@ -13,7 +13,7 @@
 <meta property="og:image" content="https://ichor.ben-soussan.com/card.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://ichor.ben-soussan.com/">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon.png" type="image/png">
 <link rel="preload" href="fonts/OpenMono-ExtraCondensedBlack.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/OpenMono-SemiCondensed.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -25,7 +25,7 @@
 <a class="skip" href="#install">Skip to the install command</a>
 <header>
     <div class="wrap">
-        <a class="brand" href="#top"><svg class="vial-icon" id="live" aria-hidden="true"></svg>Ichor</a><span class="version">0.3.0</span>
+        <a class="brand" href="#top"><img src="icon.png" width="36" height="36" alt="">Ichor</a><span class="version">0.4.0</span>
         <a class="quiet" href="https://github.com/nathbns/ichor">GitHub <svg class="out" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.2 7.8 7.6 2.4M3.4 2.2h4.4v4.4"/></svg></a>
     </div>
 </header>
@@ -113,12 +113,13 @@
                 <div><dt>Your sessions</dt><dd>Read where your tools keep them, never changed. Each goes only to its own service.</dd></div>
                 <div><dt>Your keys</dt><dd>In a file only you can read. They are not encrypted.</dd></div>
                 <div><dt>Added tools</dt><dd>Each is asked in a process of its own, at its own address. Its key is never sent on to another site.</dd></div>
+                <div><dt>Updates</dt><dd>Once a day, it asks GitHub for the number of the latest version. You can turn that off.</dd></div>
             </dl>
         </div>
     </section>
     <section class="band" id="install">
         <div class="about"><h2>One line</h2>
-            <p>The same one updates it.</p></div>
+            <p>After that, Ichor tells you when there is a new version. One click in the panel updates it.</p></div>
         <div class="demo">
             <div class="command"><code id="cmd2">curl -fsSL <span class="end">https://ichor.ben-soussan.com/install.sh</span> <span class="end">| sh</span></code><button class="key main js" type="button" data-copy="cmd2">Copy</button></div>
             <p class="under">To remove it, end the line with <code>| sh -s -- uninstall</code></p>

@@ -53,7 +53,7 @@ header .wrap { height: 72px; display: flex; align-items: center; gap: 12px; }
 .brand:hover { color: inherit; }
 .version { border: 1px solid var(--rim); border-radius: 20px; padding: 1px 9px; font-size: 12.5px; color: var(--soft); }
 .quiet { margin-left: auto; color: var(--soft); text-decoration: none; font-size: 15.5px; }
-.vial-icon { display: block; width: 26px; height: 33.6px; overflow: visible; }
+.brand img { display: block; width: 36px; height: 36px; }
 .out { width: .62em; height: .62em; margin-left: .15em; fill: none; stroke: currentColor; stroke-width: 1.5; }
 
 main { position: relative; }
@@ -115,7 +115,7 @@ code .end { white-space: nowrap; }
 
 .desk { position: relative; height: 232px; margin-top: 22px; border-radius: 10px; overflow: hidden; background: radial-gradient(120% 130% at 12% 110%, var(--deep), transparent 62%), radial-gradient(90% 110% at 96% 0, color-mix(in srgb, var(--word) 26%, transparent), transparent 60%), var(--flat); }
 .menubar { display: flex; align-items: center; justify-content: flex-end; gap: 20px; height: 56px; padding: 0 20px; font-size: 21px; font-weight: 500; white-space: nowrap; background: color-mix(in srgb, var(--page) 34%, transparent); }
-.menubar .vial-icon { width: 35px; height: 45.3px; flex: none; }
+.vial-icon { display: block; width: 35px; height: 45.3px; flex: none; overflow: visible; }
 .battery { width: 42px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
 .battery .full { fill: currentColor; stroke: none; }
 .banner { position: absolute; right: 16px; top: 72px; width: min(330px, calc(100% - 32px)); display: flex; align-items: center; gap: 12px; padding: 12px 16px 12px 12px; border-radius: 18px; background: var(--panel); box-shadow: 0 14px 40px -12px rgb(0 0 0 / .6), 0 0 0 1px var(--line); font-size: 14.5px; line-height: 1.4; color: var(--soft); visibility: hidden; opacity: 0; transform: translateX(50px); transition: transform .35s cubic-bezier(.2, .9, .3, 1), opacity .25s, visibility 0s .35s; }

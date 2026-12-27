@@ -2,7 +2,7 @@
 namespace ichor
 
 /// The one place it is written; tools/pack.blood reads it here.
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.4.0"
 
 /// The panel's distance from the menu bar and from the sides of the screen.
 const AWAY: f32 = 6.0
@@ -98,7 +98,7 @@ fn events(mut s: State) -> bool needs { Reach } {
         if e == mac.EV_ICON {
             if s.open { s.open = false } else { open_at(mut s, .Board) }
         } else if e == mac.EV_OPEN { open_at(mut s, .Board) } else if e == mac.EV_SETTINGS { open_at(mut s, .Settings) }
-        else if e == mac.EV_OUTSIDE { s.open = false } else if e == mac.EV_REFRESH { round(mut s, .Asked) }
+        else if e == mac.EV_OUTSIDE { s.open = false; s.newer.just = false } else if e == mac.EV_REFRESH { round(mut s, .Asked) }
         else if e == mac.EV_COLOUR { s.prefs.liquid = hex(mac.Sys.picked_colour()); s.tinted = s.now }
         else if e == mac.EV_WOKE { round(mut s, .Opened) } else if e == mac.EV_LOOK { look_around(mut s) }
         if s.open && (e == mac.EV_ICON || e == mac.EV_OPEN) { round(mut s, .Opened) }
@@ -241,10 +241,13 @@ fn chores(mut s: State) -> bool needs { Reach } {
     if !t.visit.is_empty() { let _ = mac.Sys.open_page(std.bytes.of_str(t.visit)); s.open = false }
     if t.copy { mac.Sys.copy(std.bytes.of_str(s.spend.as_text(s.today(), s.fr))) }
     if t.refresh { round(mut s, .Asked) }
+    if t.look { s.newer.look(s.now) }
+    if t.update { s.newer.pour(resources()) }
     !t.quit
 }
 
-fn menu_bar() -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host } {
+/// `updated` when it was just opened by its own update, which had closed the panel.
+fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host } {
     if mac.Sys.already_running() == 1 { return 0 }
     let s = State.new(mac.Sys.speaks_french() == 1)
     let menu = pick(s.fr, "Actualiser\nRéglages…\nQuitter Ichor", "Refresh\nSettings…\nQuit Ichor")
@@ -269,6 +272,12 @@ fn menu_bar() -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host } {
     r.set_quit_policy(.Explicit)
     let own = resources()
     for (face, style) in FACES { r.font(face, face_file(if own.is_empty() { "./fonts" } else { "$own/fonts" }, style)) }
+    if updated {
+        // The menu bar takes a moment to give the icon its place.
+        mac.Sys.wait(600)
+        s.newer.just = true
+        open_at(mut s, .Board)
+    }
     let was_open = false
     let frame: u64 = 0
     let glass: Option<bool> = .None
@@ -313,8 +322,9 @@ pub fn main() -> u8 {
         // Many files to read: the only thing that needs more than one thread.
         if args.len() == 2 && args[0] == "ask" { provide { mac.Web.Live } { return answer_of(args[1]) } }
         if args.len() > 0 && args[0] == "costs" { provide { std.tasks.PoolTasks } { return costs(args) } }
-        if args.len() > 0 { return command(args) }
-        provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } { menu_bar() }
+        let updated = args.len() == 1 && args[0] == "updated"
+        if args.len() > 0 && !updated { return command(args) }
+        provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } { menu_bar(updated) }
     }
 }
 

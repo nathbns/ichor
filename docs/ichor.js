@@ -331,7 +331,7 @@ function drawDesk() {
 }
 function notify(title, body) {
     const box = $("#banner");
-    box.replaceChildren(el("img", { src: "icon.svg", alt: "" }), el("span", {}, el("b", {}, title), body));
+    box.replaceChildren(el("img", { src: "icon.png", alt: "" }), el("span", {}, el("b", {}, title), body));
     box.classList.add("on"); clearTimeout(desk.timer);
     desk.timer = setTimeout(() => box.classList.remove("on"), 6000);
 }
@@ -489,7 +489,7 @@ for (const link of document.querySelectorAll(".turn")) {
 const LINE = '<span class="end">https://ichor.ben-soussan.com/install.sh</span>';
 const COMMANDS = [
     ["Install", `curl -fsSL ${LINE} <span class="end">| sh</span>`, "Downloads 2 MB, checks it, puts it in Applications and opens it. No password."],
-    ["Update", `curl -fsSL ${LINE} <span class="end">| sh</span>`, "The same line again. Your settings stay."],
+    ["Update", `curl -fsSL ${LINE} <span class="end">| sh</span>`, "Or click Update in the panel. Your settings stay."],
     ["Remove", `curl -fsSL ${LINE} <span class="end">| sh -s -- uninstall</span>`, "Takes the app away. Your settings stay in ~/.config/ichor."],
     ["Build", 'git clone <span class="end">https://github.com/nathbns/ichor</span> && cd ichor && <span class="end">blood run pack.main -- install</span>', "You need Blood, the language it is written in."],
 ];
@@ -513,7 +513,7 @@ const COSTS = [76, 5, 4, 18, 37, 41, 23, 30, 55, 24, 17, 10, 23, 50, 28, 58, 43,
 /** `page` is "board", "settings", or the number of a limit. */
 let tabsReady = false;
 const panel = { shown: 0, page: "board", day: -1, since: -1e9, now: 0 };
-const switches = { back: true, health: true, costs: true, login: false };
+const switches = { back: true, health: true, costs: true, updates: true, login: false };
 
 const money = (n) => "$" + n.toLocaleString("en");
 const dayName = (at) => new Intl.DateTimeFormat("en", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(at * 1000);
@@ -654,6 +654,7 @@ function settingsOf() {
         turn("back", "Tell when a limit starts again"),
         turn("health", "Tell when a service is down"),
         turn("costs", "Work out the spending"),
+        turn("updates", "Look for updates"),
         turn("login", "Open at login"))];
 }
 
@@ -684,9 +685,7 @@ function colourList() {
     $("#colours").replaceChildren(...TINTS.map((one) => el("li", {}, el("button", { type: "button", "aria-pressed": one === tint, style: `--one:${css(light.matches ? shade(one[2], 0.14) : liquidOf(one[2], true)[1])}`, onclick: () => choose(one) }, one[1]))));
 }
 
-function drawIcons() { icon($("#live"), big.shown * 100, big.shown); }
-
-function recolour() { mixInks(); colourList(); drawBig(); show(true); drawIcons(); drawDesk(); drawPace(); paintBill(); }
+function recolour() { mixInks(); colourList(); drawBig(); show(true); drawDesk(); drawPace(); paintBill(); }
 function choose(one) { tint = one; recolour(); if (!calm.matches) push(WIDE / 2, 1.1); }
 
 document.querySelectorAll("[data-copy]").forEach((button) => {
@@ -701,8 +700,8 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
         button.textContent = "Copied";
         // A command copied fills the page up again, for a while.
         clearTimeout(big.held); big.goal = 1; tell();
-        if (!calm.matches) push(WIDE / 2, -1.6); else { big.shown = 1; drawBig(); drawIcons(); }
-        big.held = setTimeout(() => { big.held = 0; scrolled(); button.textContent = "Copy"; if (calm.matches) { big.shown = big.goal; drawBig(); drawIcons(); } }, 3200);
+        if (!calm.matches) push(WIDE / 2, -1.6); else { big.shown = 1; drawBig(); }
+        big.held = setTimeout(() => { big.held = 0; scrolled(); button.textContent = "Copy"; if (calm.matches) { big.shown = big.goal; drawBig(); } }, 3200);
     };
 });
 
@@ -722,14 +721,14 @@ const watch = new IntersectionObserver((all) => all.forEach((e) => {
     seen.set(e.target, e.isIntersecting);
 }));
 [big.canvas, $("#panel"), $("#pace"), $("#bill")].forEach((e) => watch.observe(e));
-let lastBig = 0, lastPanel = 0, lastIcon = -1;
+let lastBig = 0, lastPanel = 0, lastLeft = -1;
 function frame(now) {
     requestAnimationFrame(frame);
     if (now - lastBig >= 48) {
         flowBig(Math.min((now - lastBig) / 1000, 0.1)); lastBig = now;
         if (seen.get(big.canvas)) drawBig();
         const left = Math.round(big.shown * 200);
-        if (left !== lastIcon) { lastIcon = left; drawIcons(); $("#poured").style.setProperty("--full", left / 2); $("#light").style.opacity = 0.35 + big.shown * 0.65; }
+        if (left !== lastLeft) { lastLeft = left; $("#poured").style.setProperty("--full", left / 2); $("#light").style.opacity = 0.35 + big.shown * 0.65; }
     }
     const rising = now - panel.since < 1200;
     if (now - lastPanel >= (rising ? 40 : 110)) {
@@ -740,7 +739,7 @@ function frame(now) {
     if (now - (bill.since ?? 0) < 900) paintBill();
 }
 
-addEventListener("scroll", () => { scrolled(); if (calm.matches) { big.shown = big.goal; drawBig(); drawIcons(); } }, { passive: true });
+addEventListener("scroll", () => { scrolled(); if (calm.matches) { big.shown = big.goal; drawBig(); } }, { passive: true });
 addEventListener("resize", () => { sizeBig(); scrolled(); show(true); drawPace(); paintBill(); });
 light.addEventListener("change", recolour);
 
@@ -754,7 +753,7 @@ tabsIn($("#shell-tabs"), ["Status", "Costs", "JSON"], drawShell);
 tabsIn($("#command-tabs"), COMMANDS.map((c) => c[0]), (i) => { $("#cmd").innerHTML = COMMANDS[i][1]; $("#cmd-note").textContent = COMMANDS[i][2]; });
 tabsReady = true; show(true); drawDesk(); drawPace(); drawBill(); drawShell(0); scrolled();
 if (calm.matches) big.shown = big.goal;
-sizeBig(); drawIcons();
+sizeBig();
 if (!calm.matches) { lastBig = performance.now(); requestAnimationFrame(frame); }
 // The letters of the canvases come with the fonts.
-Promise.all(['400 12px "OpenMono Wide"', "800 12px OpenMono", '700 12px "OpenMono Thin"'].map((f) => document.fonts.load(f))).then(() => { drawBig(); shrink(); show(true); drawIcons(); drawDesk(); paintPace(); paintBill(); });
+Promise.all(['400 12px "OpenMono Wide"', "800 12px OpenMono", '700 12px "OpenMono Thin"'].map((f) => document.fonts.load(f))).then(() => { drawBig(); shrink(); show(true); drawDesk(); paintPace(); paintBill(); });

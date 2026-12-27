@@ -58,7 +58,7 @@ priv fn version_of() -> str needs { std.sys.Fs } fails { Failed } {
 
 priv fn icon(name: str, px: u64) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
     let n: str = std.text.show(px)
-    step("/usr/bin/sips", ["-z", n.clone(), n, "out/icon.png", "--out", "out/AppIcon.iconset/$name"])?
+    step("/usr/bin/sips", ["-z", n.clone(), n, "brand/icon.png", "--out", "out/AppIcon.iconset/$name"])?
 }
 
 priv fn build(install: bool, zip: bool) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { Failed, std.sys.IoError } {
@@ -67,7 +67,6 @@ priv fn build(install: bool, zip: bool) needs { std.sys.Process, std.sys.Stdio, 
     step("/bin/rm", ["-rf", APP, "out/AppIcon.iconset"])?
     step("/bin/mkdir", ["-p", "$APP/Contents/MacOS", "$APP/Contents/Resources", "out/AppIcon.iconset"])?
     step("$home/.blood/bin/blood", ["build", "app", "--opt", "3", "--lto", "full", "-o", "$APP/Contents/MacOS/ichor"])?
-    step("/usr/bin/sips", ["-s", "format", "png", "brand/icon.svg", "--out", "out/icon.png"])?
     let sizes: [u64; 5] = [16, 32, 128, 256, 512]
     for size in sizes {
         icon("icon_${size}x$size.png", size)?
@@ -75,7 +74,8 @@ priv fn build(install: bool, zip: bool) needs { std.sys.Process, std.sys.Stdio, 
     }
     step("/usr/bin/iconutil", ["-c", "icns", "out/AppIcon.iconset", "-o", "$APP/Contents/Resources/AppIcon.icns"])?
     std.sys.write_text("$APP/Contents/Info.plist", PLIST.trim().replace("BUNDLE_ID", BUNDLE_ID).replace("VERSION", version))?
-    step("/bin/cp", ["LICENSE", "$APP/Contents/Resources/"])?
+    // The app runs its own copy of the installer to update itself.
+    step("/bin/cp", ["LICENSE", "docs/install.sh", "$APP/Contents/Resources/"])?
     step("/usr/bin/rsync", ["-a", "--exclude", "make.py", "fonts/", "$APP/Contents/Resources/fonts/"])?
     // Signed for this Mac only: it is not known to Apple.
     step("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", BUNDLE_ID, APP])?

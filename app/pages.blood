@@ -195,6 +195,7 @@ fn settings_page(mut v: ui.View<Msg>, s: State, look: Look) {
         switch(mut v, "back", pick(s.fr, "Dire quand une limite repart", "Tell when a limit starts again"), s.prefs.back, look, .Back)
         switch(mut v, "health", pick(s.fr, "Signaler les pannes des services", "Tell when a service is down"), s.prefs.health, look, .Health)
         switch(mut v, "costs", pick(s.fr, "Calculer la dépense", "Work out the spending"), s.prefs.costs, look, .Costs)
+        switch(mut v, "updates", pick(s.fr, "Chercher les mises à jour", "Look for updates"), s.prefs.updates, look, .Updates)
         if s.login >= 0 { switch(mut v, "login", pick(s.fr, "Ouvrir à la connexion", "Open at login"), s.login == 1, look, .Login) }
         v.row("tools", ui.Box { h: .Fixed(44.0), align: .End, pad: ui.Insets { left: PAD, right: 9.0, bottom: 4.0 } }) { mut v =>
             v.row("in", ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
@@ -206,9 +207,12 @@ fn settings_page(mut v: ui.View<Msg>, s: State, look: Look) {
         for i in 0..s.seats.len() { seat_row(mut v, i, s, look) }
     }
     rule(mut v, "rule", look)
-    v.row("foot", ui.Box { h: .Fixed(FOOT_H - 1.0), align: .Center, pad: ui.Insets { left: PAD, right: 9.0 } }) { mut v =>
-        v.text("version", "Ichor $VERSION", ink(mut v, 11.5, TEXT, look.faint))
+    v.row("foot", ui.Box { h: .Fixed(FOOT_H - 1.0), align: .Center, gap: 6.0, pad: ui.Insets { left: PAD, right: 9.0 } }) { mut v =>
+        v.text("version", s.newer.foot(s.fr), ink(mut v, 11.5, TEXT, look.faint))
         v.space()
+        if s.newer.is_out() {
+            if !s.newer.pours() { key_button_in(mut v, "update", pick(s.fr, "Mettre à jour", "Update"), pick(s.fr, "Mettre à jour", "Update"), true, look, .Update) }
+        } else { key_button(mut v, "look", pick(s.fr, "Vérifier", "Check"), pick(s.fr, "Chercher une mise à jour", "Look for an update"), look, .Look) }
         key_button(mut v, "quit", pick(s.fr, "Quitter", "Quit"), pick(s.fr, "Quitter", "Quit"), look, .Quit)
     }
 }

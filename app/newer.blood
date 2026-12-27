@@ -1,0 +1,107 @@
+/// Whether there is a newer Ichor, and pouring it in place of this one.
+///
+/// The latest release is asked for once a day, at GitHub. Nothing is downloaded before you click: then
+/// the copy of docs/install.sh that comes with the app does what it does in a terminal.
+namespace ichor
+
+const LATEST: str = "https://api.github.com/repos/nathbns/ichor/releases/latest"
+
+pub struct Newer {
+    /// The version that is out, "" when it is this one or we do not know.
+    pub version: str = ""
+    /// The question under way, 0 for none, and when to ask again.
+    pub asked: u64 = 0
+    pub next: i64 = 0
+    /// The last answer said that this one is the latest.
+    pub latest: bool = false
+    /// The update under way, 0 for none.
+    pub pouring: u64 = 0
+    pub failed: bool = false
+    /// It was just updated: said once, until the panel closes.
+    pub just: bool = false
+}
+
+/// The three numbers of "v1.2.3".
+fn three_of(v: str) -> Option<[i64; 3]> {
+    let parts: Vec<str> = v.split(".")
+    if parts.len() != 3 { return .None }
+    let out: [i64; 3] = [0; 3]
+    for i in 0..3u64 {
+        let part = if i == 0 && parts[0].starts_with("v") { parts[0][1..parts[0].len()].clone() } else { parts[i].clone() }
+        let one: Option<i64> = try std.num.parse_i64(part)
+        let .Some(n) = one else { return .None }
+        if n < 0 { return .None }
+        out[i] = n
+    }
+    .Some(out)
+}
+
+pub fn is_newer(than: str, v: str) -> bool {
+    let .Some(old) = three_of(than) else { return false }
+    let .Some(new) = three_of(v) else { return false }
+    for i in 0..3u64 { if new[i] != old[i] { return new[i] > old[i] } }
+    false
+}
+
+/// What GitHub said. An answer we cannot read changes nothing. A Mac that just woke up is often offline
+/// for a moment: that one is asked again soon.
+pub fn Newer.hear(mut n: Newer, status: i64, body: str, now: i64) {
+    n.next = now + (if status == 0 { FRESH } else { HOUR })
+    if status != 200 { return }
+    let .Ok(all) = try std.json.Value.parse(body) else { return }
+    let tag = text(all, "tag_name")
+    if three_of(tag) is .None { return }
+    n.next = now + DAY
+    n.latest = !is_newer(VERSION, tag)
+    n.version = if n.latest { "" } else if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag }
+}
+
+pub fn Newer.look(mut n: Newer, now: i64) needs { mac.Sys } {
+    if n.asked != 0 || n.pouring != 0 { return }
+    n.latest = false
+    n.next = now + HOUR
+    n.asked = get(LATEST, "Accept: application/vnd.github+json\nUser-Agent: Ichor/$VERSION")
+}
+
+/// `own` is the folder of the files that come with the app.
+pub fn Newer.pour(mut n: Newer, own: str) needs { mac.Sys } {
+    if n.pouring != 0 || own.is_empty() { return }
+    n.pouring = mac.Sys.run(std.bytes.of_str("/bin/sh"), std.bytes.of_str("$own/install.sh\nupdate"), [])
+    n.failed = n.pouring == 0
+}
+
+/// True when there was an answer. The update only answers when it failed: otherwise we are gone.
+pub fn Newer.collect(mut n: Newer, now: i64) -> bool needs { mac.Sys } {
+    let any = false
+    if take_reply(n.asked) is .Some(r) {
+        n.asked = 0
+        n.hear(r.status, r.body, now)
+        any = true
+    }
+    if take_reply(n.pouring) is .Some(_) {
+        n.pouring = 0
+        n.failed = true
+        any = true
+    }
+    any
+}
+
+pub fn Newer.is_out(n: Newer) -> bool { !n.version.is_empty() }
+pub fn Newer.pours(n: Newer) -> bool { n.pouring != 0 }
+
+/// On the board, "" when there is nothing to say.
+pub fn Newer.says(n: Newer, fr: bool) -> str {
+    if n.pours() { return if fr { "Ichor ${n.version} arrive…" } else { "Pouring Ichor ${n.version}…" } }
+    if n.failed { return pick(fr, "La mise à jour a échoué", "The update failed") }
+    if n.is_out() { return if fr { "Ichor ${n.version} est sorti" } else { "Ichor ${n.version} is out" } }
+    if n.just { return if fr { "Ichor est à jour\u{a0}: $VERSION" } else { "Ichor is now $VERSION" } }
+    ""
+}
+
+/// Beside the button of the settings.
+pub fn Newer.foot(n: Newer, fr: bool) -> str {
+    if n.pours() || n.is_out() { return n.says(fr) }
+    if n.asked != 0 { return pick(fr, "Recherche…", "Looking…") }
+    if n.latest { return if fr { "Ichor $VERSION, à jour" } else { "Ichor $VERSION, up to date" } }
+    "Ichor $VERSION"
+}

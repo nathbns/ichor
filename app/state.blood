@@ -64,7 +64,7 @@ pub enum Ask { Bar, Beside, Tint, Every, Low, Keys, Seat(u64), Option(u64) }
 
 /// A setting that is on or off.
 @derive(Copy, Eq)
-pub enum Flip { Back, Costs, Health, Login }
+pub enum Flip { Back, Costs, Health, Updates, Login }
 
 /// What a click asks of the main loop, which alone can reach outside.
 pub struct Todo {
@@ -74,6 +74,8 @@ pub struct Todo {
     pub quit: bool = false
     pub copy: bool = false
     pub keep: bool = false
+    pub look: bool = false
+    pub update: bool = false
     pub ask: Option<Ask> = .None
     pub visit: str = ""
 }
@@ -97,6 +99,7 @@ pub struct State {
     pub spend: Spend = Spend {}
     pub spend_asked: u64 = 0
     pub spend_at: i64 = 0
+    pub newer: Newer = Newer {}
     pub open: bool = false
     /// When it opened last, for how often to ask.
     pub opened_at: i64 = 0
@@ -130,7 +133,7 @@ pub const RANGES: [i64; 4] = [7, 30, 90, 365]
 @derive(Eq)
 pub enum Msg {
     Close, Back, Go(Page), Refresh, Show(u64), Step(i64), Range(u64), Change(Flip), Menu(Ask), Follow(u64)
-    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Keep, Quit, Tick, Flow
+    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Keep, Look, Update, Quit, Tick, Flow
 }
 
 pub fn State.new(fr: bool) -> State {
@@ -246,7 +249,7 @@ pub fn on_page(mut s: State, p: Page) {
 pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     if !(msg is .Flow) { s.stirred = true }
     match move msg {
-        .Close => s.open = false
+        .Close => { s.open = false; s.newer.just = false }
         .Back => if s.page == .Board { s.open = false } else { s.page = s.page_before() }
         .Go(p) => on_page(mut s, p)
         .Refresh => s.todo.refresh = true
@@ -275,6 +278,7 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
                 .Back => s.prefs.back = !s.prefs.back
                 .Costs => { s.prefs.costs = !s.prefs.costs; s.spend_at = 0 }
                 .Health => s.prefs.health = !s.prefs.health
+                .Updates => { s.prefs.updates = !s.prefs.updates; s.newer = Newer {} }
                 .Login => s.todo.login = true
             }
             s.todo.save = true
@@ -291,6 +295,8 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .Search(t) => s.search = t
         .Type { at, text } => if at < s.typed.len() { s.typed[at].value = text }
         .Keep => s.todo.keep = true
+        .Look => s.todo.look = true
+        .Update => s.todo.update = true
         .Quit => s.todo.quit = true
         .Tick => {}
         .Flow => s.frame += 1

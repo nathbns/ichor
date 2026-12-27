@@ -205,3 +205,25 @@ test "a year is told by month, and nothing is counted twice" {
     let week = s.bars(.Claude, today, 7, true)
     assert week.len() == 7 && week[6].name == day_name(today, true) && week[0].sum.tokens == 10
 }
+
+test "a newer version" {
+    assert is_newer("0.4.0", "v0.4.1") && is_newer("0.4.0", "v0.10.0") && is_newer("0.9.9", "1.0.0")
+    assert !is_newer("0.4.0", "v0.4.0") && !is_newer("0.4.0", "v0.3.9") && !is_newer("0.4.0", "v0.5") && !is_newer("0.4.0", "v0.5.0-beta")
+    let n = Newer {}
+    n.hear(200, "{\"tag_name\": \"v99.0.0\"}", 1000)
+    assert n.is_out() && n.version == "99.0.0" && n.next == 1000 + DAY && !n.latest
+    // Without the network, what we know stays, and we ask again soon.
+    n.hear(0, "", 2000)
+    assert n.version == "99.0.0" && n.next == 2000 + FRESH
+    n.hear(403, "", 2500)
+    assert n.version == "99.0.0" && n.next == 2500 + HOUR
+    n.hear(200, "{\"tag_name\": \"v$VERSION\"}", 3000)
+    assert !n.is_out() && n.latest && n.says(false) == ""
+    n.hear(200, "<html>", 4000)
+    assert n.latest && n.next == 4000 + HOUR
+}
+
+test "looking for updates can be turned off" {
+    assert Prefs.parse("").updates && !Prefs.parse("updates = off\n").updates
+    assert !Prefs.parse(Prefs { updates: false }.written()).updates
+}

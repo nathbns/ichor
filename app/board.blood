@@ -7,6 +7,7 @@ const SPLIT_H: f32 = 160.0
 const STACKED_H: f32 = 192.0
 const VERDICT_H: f32 = 52.0
 const NOTICE_H: f32 = 28.0
+const NEWER_H: f32 = 40.0
 const BIG_H: f32 = 64.0
 const BARS_H: f32 = 64.0
 const CHART_H: f32 = 106.0
@@ -34,9 +35,10 @@ pub fn State.today(s: State) -> i64 { (s.now + s.zone) / DAY }
 fn has_big(seat: Seat) -> bool { seat.reading.limits.is_empty() && !seat.reading.notes.is_empty() }
 
 fn board_height(s: State) -> f32 {
-    let .Some(f) = s.front() else { return EMPTY_H + FOOT_H }
+    let news: f32 = if s.newer.says(s.fr).is_empty() { 0.0 } else { NEWER_H }
+    let .Some(f) = s.front() else { return EMPTY_H + FOOT_H + news }
     let seat = s.seats[f]
-    let h = tiles_height(s.board().len()) + HEAD_H + 8.0 + FOOT_H
+    let h = tiles_height(s.board().len()) + HEAD_H + 8.0 + FOOT_H + news
     if !seat.says(s.now, s.fr).is_empty() { h += NOTICE_H }
     if !seat.incident.is_empty() { h += NOTICE_H }
     h += vials_height(seat.reading.limits.len())
@@ -291,5 +293,22 @@ fn board_page(mut v: ui.View<Msg>, s: State, look: Look) {
             }
         }
     }
+    newer_row(mut v, s, look)
     board_foot(mut v, s, look)
+}
+
+/// There is a newer Ichor, or it was just poured.
+fn newer_row(mut v: ui.View<Msg>, s: State, look: Look) {
+    let said = s.newer.says(s.fr)
+    if said.is_empty() { return }
+    rule(mut v, "over newer", look)
+    v.row("newer", ui.Box { h: .Fixed(NEWER_H - 1.0), align: .Center, gap: 8.0, pad: ui.Insets { left: PAD, right: 10.0 } }) { mut v =>
+        dot(mut v, "dot", 7.0, if s.newer.failed { look.alarm } else { look.full.top })
+        line(mut v, "said", said, 12.5, TEXT, 190.0, look.ink)
+        v.space()
+        if s.newer.is_out() && !s.newer.pours() {
+            let word = if s.newer.failed { pick(s.fr, "Réessayer", "Try again") } else { pick(s.fr, "Mettre à jour", "Update") }
+            key_button_in(mut v, "update", word, word, true, look, .Update)
+        }
+    }
 }

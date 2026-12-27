@@ -1,4 +1,4 @@
-<p align="center"><img src="brand/icon.svg" width="160" alt=""></p>
+<p align="center"><img src="brand/icon.png" width="190" alt=""></p>
 
 # Ichor
 
@@ -29,7 +29,9 @@ You can change the green in the settings: pick one of seven potions, or any colo
 curl -fsSL https://ichor.ben-soussan.com/install.sh | sh
 ```
 
-It needs macOS 15 or later and an Apple chip. The same line updates it, and `| sh -s -- uninstall` removes everything but your settings, your keys and your history.
+It needs macOS 15 or later and an Apple chip. The same line with `| sh -s -- uninstall` removes everything but your settings, your keys and your history.
+When there is a new version, the panel says so: click **Update**, and Ichor comes back a few seconds later. The same line in the Terminal does it too.
+
 The app is not signed by Apple: macOS would refuse to open it if you downloaded it with a browser. From the Terminal, it opens.
 
 To build it yourself, you need [Blood](https://github.com/anomalyco/blood):
@@ -54,6 +56,7 @@ ichor key zai            # keeps a key, read from the standard input
 - The sessions of your tools are read, never changed or renewed. Each goes only to its own service.
 - The keys you type are in `~/.config/ichor/keys`, which only you can read. They are not encrypted.
 - Each tool you add is asked in a process of its own, at its own address. A redirect to another site is not followed.
+- Once a day, it asks GitHub for the number of the latest version. You can turn that off in the settings.
 - Nothing else is sent: there is no account, and there are no analytics.
 
 ## Work on it
@@ -70,7 +73,7 @@ blood run shots.main           # a picture of each page in out/shots
 | `tools/` | builds `Ichor.app` |
 | `shots/` | takes the pictures of the pages |
 | `fonts/` | OpenMono, and `make.py`, which makes it lighter |
-| `brand/` | the logo, and `logo.py`, which draws it |
+| `brand/` | the logo |
 | `docs/` | the site, and `install.sh` |
 
 To add a tool, write a line in `app/tools.blood`, a function in one of the `app/ask_*.blood` files, and a made-up answer in `app/samples.txt` for the tests.

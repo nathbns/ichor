@@ -30,6 +30,8 @@ pub struct Prefs {
     pub costs: bool = true
     /// Ask whether the services are down.
     pub health: bool = true
+    /// Ask each day whether there is a newer Ichor.
+    pub updates: bool = true
     /// The keys that open the panel, in `SHORTCUTS`.
     pub keys: u64 = 0
     /// A program to run along with each warning.
@@ -47,7 +49,7 @@ pub fn Prefs.written(p: Prefs) -> str {
     let beside: str = match p.beside { .Percent => "percent", .Time => "time", .Nothing => "nothing" }
     let every = if p.every == BY_HAND { "hand" } else if p.every == ADAPTIVE { "adaptive" } else { "${p.every}" }
     out.push("bar = ${p.bar}\nbeside = $beside\nliquid = ${p.liquid}\nevery = $every\nlow = ${p.low}\nback = ${on_off(p.back)}\n")
-    out.push("costs = ${on_off(p.costs)}\nhealth = ${on_off(p.health)}\nshortcut = ${p.keys}\nhook = ${p.hook}\nshown = ${p.shown}\n\n[tools]\n")
+    out.push("costs = ${on_off(p.costs)}\nhealth = ${on_off(p.health)}\nupdates = ${on_off(p.updates)}\nshortcut = ${p.keys}\nhook = ${p.hook}\nshown = ${p.shown}\n\n[tools]\n")
     for t in p.tools {
         let f: str = match t.follow { .Auto => "auto", .On => "on", .Off => "off" }
         out.push("${t.id} = $f\n")
@@ -78,6 +80,7 @@ pub fn Prefs.parse(s: str) -> Prefs {
         if key == "back" { p.back = value != "off" }
         if key == "costs" { p.costs = value != "off" }
         if key == "health" { p.health = value != "off" }
+        if key == "updates" { p.updates = value != "off" }
         if key == "shortcut" && n >= 0 && n < SHORTCUTS.len().to_i64() { p.keys = n.to_u64() }
         if key == "hook" { p.hook = value.clone() }
         if key == "shown" { p.shown = value.clone() }

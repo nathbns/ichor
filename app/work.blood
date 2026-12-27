@@ -164,6 +164,7 @@ pub fn collect(mut s: State) -> bool needs { Ways } {
         if Spend.parse(r.body) is .Some(all) { s.spend = all }
         any = true
     }
+    if s.newer.collect(s.now) { any = true }
     any
 }
 
@@ -188,6 +189,7 @@ pub fn round(mut s: State, why: Why) needs { Ways } {
         }
         if !s.prefs.health { s.seats[i].incident = "" }
     }
+    if s.prefs.updates && s.now >= s.newer.next { s.newer.look(s.now) }
     // The journals are only read while someone is there to see them.
     if s.prefs.costs && s.open && s.spend_asked == 0 && s.now - s.spend_at > FRESH {
         s.spend_at = s.now
@@ -200,6 +202,7 @@ pub fn State.rest(s: State) -> i64 {
     if s.tinted > 0 { return 1 }
     let at: i64 = s.now + 1800
     for seat in s.seats { if seat.follow != .Off && seat.asked == 0 { at = std.num.min<i64>(at, seat.next) } }
+    if s.prefs.updates && s.newer.asked == 0 { at = std.num.min<i64>(at, s.newer.next) }
     std.num.max<i64>(at - s.now, 1)
 }
 
