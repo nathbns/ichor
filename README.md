@@ -2,78 +2,79 @@
 
 # Ichor
 
-Ce qu'il te reste de tes abonnements d'IA, dans la barre des menus du Mac.
-Chaque limite est une fiole en caractères : elle est pleine quand elle repart, et se vide quand tu t'en sers.
-Clique une fiole : une courbe montre comment elle est descendue, et où mène ton rythme.
+What is left of your AI plans, in the menu bar of your Mac.
+Each limit is a vial drawn in characters: full when it resets, and lower as you use it.
+Click a vial, and a curve shows how it went down and where your pace leads.
 
-<p align="center"><img src="brand/board.png" width="720" alt="Le tableau de bord, en sombre et en clair"></p>
+<p align="center"><img src="brand/board.png" width="720" alt="The panel in dark, and the page of a limit in light"></p>
 
 <p align="center"><a href="https://ichor.ben-soussan.com/">ichor.ben-soussan.com</a></p>
 
-## Ce qu'elle fait
+## What it does
 
-- **Tes limites** : session, semaine, mois, par modèle. Le `<` à droite d'une fiole marque où tu en serais à un rythme régulier.
-- **Une phrase** qui dit si ça tiendra, et sinon quand ce sera vide.
-- **Une page par limite** (clique une fiole) : la courbe depuis le départ, et où mène ton rythme.
-- **La dépense** de Claude Code et de Codex au prix de l'API, par jour, mois, modèle et dossier.
-- **Les pannes** de Claude, OpenAI, GitHub Copilot et Cursor.
-- **Des alertes** quand il reste peu et quand ça repart, avec un programme à toi en plus si tu veux (`hook`).
-- **90 outils** : 5 reconnus sans rien faire (Claude, Codex, Copilot, OpenCode Go, Cursor) et 85 à ajouter avec leur clé.
+- **Your limits**: session, week, month, by model. The `<` to the right of a vial marks where you would be at a steady pace.
+- **One sentence** that says if it will last, and if not, when it runs out.
+- **A page for each limit** (click a vial): the curve since the last reset, and where your pace leads.
+- **What you spent** with Claude Code and Codex, at API prices, by day, month, model and folder.
+- **Outages** of Claude, OpenAI, GitHub Copilot and Cursor.
+- **Alerts** when little is left and when a limit resets. They can also run a program of yours (`hook`).
+- **90 tools**: 5 found on their own (Claude, Codex, Copilot, OpenCode Go, Cursor) and 85 to add, most of them with their key.
 
-Vert : ça va. Orange : moins de 25 %. Rouge : moins de 10 %.
-Le vert se change dans les réglages : sept potions toutes prêtes, ou la couleur de ton choix.
+Green is fine, orange is under 25%, red is under 10%.
+You can change the green in the settings: pick one of seven potions, or any colour you like.
 
-## L'installer
+## Install it
 
 ```sh
 curl -fsSL https://ichor.ben-soussan.com/install.sh | sh
 ```
 
-Il faut macOS 15 et une puce Apple. La même ligne met à jour, et `| sh -s -- uninstall` retire tout sauf tes réglages.
-L'app n'est pas signée par Apple : prise avec un navigateur, macOS refuserait de l'ouvrir. Depuis le Terminal, elle s'ouvre.
+It needs macOS 15 or later and an Apple chip. The same line updates it, and `| sh -s -- uninstall` removes everything but your settings, your keys and your history.
+The app is not signed by Apple: macOS would refuse to open it if you downloaded it with a browser. From the Terminal, it opens.
 
-Pour la construire, il faut [Blood](https://github.com/anomalyco/blood) :
-
-```sh
-blood run pack.main               # construit out/Ichor.app
-blood run pack.main -- install    # et la copie dans /Applications, avec la commande `ichor`
-blood run pack.main -- zip        # et prépare ce que le site fait télécharger
-```
-
-## En ligne de commande
+To build it yourself, you need [Blood](https://github.com/anomalyco/blood):
 
 ```sh
-ichor status [--json]    # ce qui reste
-ichor costs [--json]     # la dépense
-ichor tools              # les outils à ajouter, et ce qu'il leur faut
-ichor key zai            # garde une clé, lue sur l'entrée standard
+blood run pack.main               # builds out/Ichor.app
+blood run pack.main -- install    # and copies it to /Applications, with the `ichor` command
+blood run pack.main -- zip        # and makes the archive that the site downloads
 ```
 
-## Tes données
-
-- Les sessions des outils sont lues, jamais modifiées ni renouvelées. Chacune ne part que chez son propre service.
-- Les clés que tu saisis sont dans `~/.config/ichor/keys`, que toi seul peux lire. Elles n'y sont pas chiffrées.
-- Chaque outil ajouté est interrogé dans un processus à part, à sa propre adresse. Un renvoi vers un autre site n'est pas suivi.
-- Rien n'est envoyé ailleurs : ni compte, ni statistiques.
-
-## Y travailler
+## In the terminal
 
 ```sh
-blood check && blood test      # le code et ses tests
-blood run shots.main           # une image de chaque page dans out/shots
+ichor status [--json]    # what is left
+ichor costs [--json]     # what you spent
+ichor tools              # the tools you can add, and what each needs
+ichor key zai            # keeps a key, read from the standard input
 ```
 
-| Dossier | |
+## Your data
+
+- The sessions of your tools are read, never changed or renewed. Each goes only to its own service.
+- The keys you type are in `~/.config/ichor/keys`, which only you can read. They are not encrypted.
+- Each tool you add is asked in a process of its own, at its own address. A redirect to another site is not followed.
+- Nothing else is sent: there is no account, and there are no analytics.
+
+## Work on it
+
+```sh
+blood check && blood test      # the code and its tests
+blood run shots.main           # a picture of each page in out/shots
+```
+
+| Folder | |
 |---|---|
-| `app/` | l'application, en Blood |
-| `mac/` | ce que seul macOS sait faire, en Objective-C |
-| `tools/` | fabrique `Ichor.app` |
-| `fonts/` | OpenMono, et `make.py` qui l'allège |
-| `brand/` | le logo, et `logo.py` qui le dessine |
-| `docs/` | le site, et `install.sh` |
+| `app/` | the app, in Blood |
+| `mac/` | what only macOS can do, in Objective-C |
+| `tools/` | builds `Ichor.app` |
+| `shots/` | takes the pictures of the pages |
+| `fonts/` | OpenMono, and `make.py`, which makes it lighter |
+| `brand/` | the logo, and `logo.py`, which draws it |
+| `docs/` | the site, and `install.sh` |
 
-Pour ajouter un outil : une ligne dans `app/tools.blood`, une fonction dans un des `app/ask_*.blood`, et une réponse inventée dans `app/samples.txt`, que les tests relisent.
+To add a tool, write a line in `app/tools.blood`, a function in one of the `app/ask_*.blood` files, and a made-up answer in `app/samples.txt` for the tests.
 
-## Merci
+## Thanks
 
-Les prix des modèles viennent de [models.dev](https://models.dev). La police est [OpenMono](https://openmono.com) d'Anomaly (licence OFL, dans `fonts/OFL.txt`).
+Model prices come from [models.dev](https://models.dev). The typeface is [OpenMono](https://openmono.com) by Anomaly (OFL license, in `fonts/OFL.txt`).
