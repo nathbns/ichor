@@ -1,0 +1,93 @@
+/// The tools Ichor asks by itself. The others, which you add with a key, are in offers.blood.
+namespace ichor
+
+@derive(Copy, Eq)
+pub enum Who { Claude, Codex, Copilot, OpenCode, Cursor, Added }
+
+pub const ALL: [Who; 5] = [.Claude, .Codex, .Copilot, .OpenCode, .Cursor]
+
+pub fn Who.name(w: Who) -> str {
+    match w {
+        .Claude => "Claude"
+        .Codex => "Codex"
+        .Copilot => "Copilot"
+        .OpenCode => "OpenCode Go"
+        .Cursor => "Cursor"
+        .Added => ""
+    }
+}
+
+/// Its name in the settings file and on the command line.
+pub fn Who.key(w: Who) -> str {
+    match w {
+        .Claude => "claude"
+        .Codex => "codex"
+        .Copilot => "copilot"
+        .OpenCode => "opencode"
+        .Cursor => "cursor"
+        .Added => ""
+    }
+}
+
+/// Where you sign in again.
+pub fn Who.home(w: Who) -> str {
+    match w {
+        .Claude => "Claude Code"
+        .Codex => "Codex"
+        .Copilot => "Copilot"
+        .OpenCode => "OpenCode"
+        .Cursor => "Cursor CLI"
+        .Added => ""
+    }
+}
+
+/// Where its breakdowns are told, "" for nowhere.
+pub fn Who.health_url(w: Who) -> str {
+    match w {
+        .Claude => "https://status.claude.com/api/v2/summary.json"
+        .Codex => "https://status.openai.com/api/v2/summary.json"
+        .Copilot => "https://www.githubstatus.com/api/v2/summary.json"
+        .Cursor => "https://status.cursor.com/api/v2/summary.json"
+        .OpenCode | .Added => ""
+    }
+}
+
+/// Where you see your use of it on the web.
+pub fn Who.page(w: Who) -> str {
+    match w {
+        .Claude => "https://claude.ai/settings/usage"
+        .Codex => "https://chatgpt.com/codex/settings/usage"
+        .Copilot => "https://github.com/settings/copilot"
+        .OpenCode => "https://opencode.ai/auth"
+        .Cursor => "https://cursor.com/dashboard"
+        .Added => ""
+    }
+}
+
+pub fn Who.url(w: Who) -> str {
+    match w {
+        .Claude => "https://api.anthropic.com/api/oauth/usage"
+        .Codex => "https://chatgpt.com/backend-api/wham/usage"
+        .Copilot => "https://api.github.com/copilot_internal/user"
+        .OpenCode => "https://opencode.ai/zen/go/v1/usage"
+        .Cursor => "https://cursor.com/api/usage-summary"
+        .Added => ""
+    }
+}
+
+/// What it wants to hear, one header a line.
+pub fn Who.headers(w: Who, k: Key) -> str {
+    let all = "Accept: application/json\nUser-Agent: Ichor/$VERSION\n"
+    match w {
+        .Claude => all.push("Authorization: Bearer ${k.token}\nanthropic-beta: oauth-2025-04-20")
+        .Codex => {
+            all.push("Authorization: Bearer ${k.token}")
+            if !k.account.is_empty() { all.push("\nChatGPT-Account-Id: ${k.account}") }
+        }
+        .Copilot => all.push("Authorization: token ${k.token}")
+        .OpenCode => all.push("Authorization: Bearer ${k.token}")
+        .Cursor => all.push("Cookie: WorkosCursorSessionToken=${k.account}%3A%3A${k.token}")
+        .Added => {}
+    }
+    all
+}

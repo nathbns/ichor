@@ -1,0 +1,118 @@
+/// The settings, kept as text in ~/.config/ichor/config.
+namespace ichor
+
+/// Whether to follow a tool. `Auto` follows it once it is signed in on this Mac.
+@derive(Copy, Eq)
+pub enum Follow { Auto, On, Off }
+
+/// What is written in the icon.
+@derive(Copy, Eq)
+pub enum Beside { Percent, Time, Nothing }
+
+pub struct Pick { pub id: str, pub follow: Follow }
+
+pub const BY_HAND: i64 = -1
+pub const ADAPTIVE: i64 = 0
+
+pub struct Prefs {
+    /// "lowest" for the tool with the least left, "each" for one icon a tool, or one tool.
+    pub bar: str = "lowest"
+    pub beside: Beside = .Percent
+    /// The colour of the liquid, as `tint_of` reads it.
+    pub liquid: str = "potion"
+    /// Seconds between two readings, or one of the two above.
+    pub every: i64 = 300
+    /// Warn when this many percent are left, 0 for never.
+    pub low: i64 = 10
+    /// Tell when an empty limit starts again.
+    pub back: bool = true
+    /// Read the journals for what was spent.
+    pub costs: bool = true
+    /// Ask whether the services are down.
+    pub health: bool = true
+    /// The keys that open the panel, in `SHORTCUTS`.
+    pub keys: u64 = 0
+    /// A program to run along with each warning.
+    pub hook: str = ""
+    /// The tool shown last.
+    pub shown: str = ""
+    /// In the order they are shown.
+    pub tools: Vec<Pick> = []
+}
+
+fn on_off(b: bool) -> str { if b { "on" } else { "off" } }
+
+pub fn Prefs.written(p: Prefs) -> str {
+    let out = "# Ichor. A tool is on, off, or auto for once it is signed in.\n"
+    let beside: str = match p.beside { .Percent => "percent", .Time => "time", .Nothing => "nothing" }
+    let every = if p.every == BY_HAND { "hand" } else if p.every == ADAPTIVE { "adaptive" } else { "${p.every}" }
+    out.push("bar = ${p.bar}\nbeside = $beside\nliquid = ${p.liquid}\nevery = $every\nlow = ${p.low}\nback = ${on_off(p.back)}\n")
+    out.push("costs = ${on_off(p.costs)}\nhealth = ${on_off(p.health)}\nshortcut = ${p.keys}\nhook = ${p.hook}\nshown = ${p.shown}\n\n[tools]\n")
+    for t in p.tools {
+        let f: str = match t.follow { .Auto => "auto", .On => "on", .Off => "off" }
+        out.push("${t.id} = $f\n")
+    }
+    out
+}
+
+pub fn Prefs.parse(s: str) -> Prefs {
+    let p = Prefs {}
+    let tools = false
+    for line in s.lines() {
+        if line.trim() == "[tools]" { tools = true; continue }
+        if line.trim().starts_with("#") { continue }
+        let at = (try line.find("=")).ok() ?? line.len()
+        if at == line.len() { continue }
+        let key = line[0..at].trim()
+        let value = line[at + 1..line.len()].trim()
+        if tools {
+            p.tools.push(Pick { id: key, follow: if value == "on" { .On } else if value == "off" { .Off } else { .Auto } })
+            continue
+        }
+        let n = (try std.num.parse_i64(value)).ok() ?? -1
+        if key == "bar" && !value.is_empty() { p.bar = value.clone() }
+        if key == "beside" { p.beside = if value == "time" { .Time } else if value == "nothing" { .Nothing } else { .Percent } }
+        if key == "liquid" { p.liquid = value.clone() }
+        if key == "every" { p.every = if value == "hand" { BY_HAND } else if value == "adaptive" { ADAPTIVE } else if n >= 60 { std.num.min<i64>(n, DAY) } else { 300 } }
+        if key == "low" && n >= 0 && n <= 99 { p.low = n }
+        if key == "back" { p.back = value != "off" }
+        if key == "costs" { p.costs = value != "off" }
+        if key == "health" { p.health = value != "off" }
+        if key == "shortcut" && n >= 0 && n < SHORTCUTS.len().to_i64() { p.keys = n.to_u64() }
+        if key == "hook" { p.hook = value.clone() }
+        if key == "shown" { p.shown = value.clone() }
+    }
+    p
+}
+
+fn prefs_folder() -> str needs { std.sys.Env } { "${folder("XDG_CONFIG_HOME", ".config")}/ichor" }
+
+pub fn load_prefs() -> Prefs needs { std.sys.Env, std.sys.Fs } { Prefs.parse(file("${prefs_folder()}/config")) }
+
+/// For your eyes only, and never half written.
+fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$path.new"), .Truncate, 384)?
+    let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    std.sys.Fs.close(move fd)?
+    wrote?
+    std.sys.Fs.rename("$path.new", path)?
+}
+
+pub fn save_prefs(p: Prefs) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let at = prefs_folder()
+    try {
+        std.sys.Fs.make_dir_all(at)?
+        write_private("$at/config", p.written())?
+    } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("ichor: could not write $at/config") }
+}
+
+/// What macOS calls each, then the key and the modifiers as Carbon counts them.
+pub struct Shortcut { name: str, code: u32, mods: u32 }
+
+pub const SHORTCUTS: [Shortcut; 5] = [
+    Shortcut { name: "", code: 0, mods: 0 }
+    Shortcut { name: "⌥⌘F", code: 3, mods: 2304 }
+    Shortcut { name: "⌃⌥F", code: 3, mods: 6144 }
+    Shortcut { name: "⌥⌘U", code: 32, mods: 2304 }
+    Shortcut { name: "⌃⌥Space", code: 49, mods: 6144 }
+]

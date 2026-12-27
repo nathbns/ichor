@@ -1,0 +1,6 @@
+/// Makes the application.
+Package {
+    name: "pack"
+    version: "0.3.0"
+    entry: "pack.main"
+}

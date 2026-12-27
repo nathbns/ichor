@@ -1,0 +1,187 @@
+/// The same numbers on the command line.
+namespace ichor
+
+const HELP: str = """
+Ichor shows what is left of your AI plans.
+
+  ichor                  in the menu bar
+  ichor status           here, once
+  ichor status --json    the same, for a script
+  ichor costs            what Claude Code and Codex used on this Mac, at the prices of the API
+  ichor costs --json     the same by day, model and folder
+  ichor tools            the tools you can add, and what each needs
+  ichor key TOOL         keeps the key of a tool, read from the standard input
+  ichor --version
+
+Settings are in ~/.config/ichor/config.
+
+"""
+
+fn trouble_key(t: Trouble) -> str {
+    match t {
+        .None => ""
+        .Offline => "offline"
+        .SignedOut => "signed_out"
+        .Busy => "rate_limited"
+        .Refused(n) => "status_$n"
+        .Strange => "unreadable"
+        .Said => "tool"
+    }
+}
+
+fn quoted(s: str) -> str { std.json.encode(s) }
+
+pub fn as_json(s: State) -> str {
+    let out = "["
+    for seat in s.seats {
+        if !seat.followed() { continue }
+        if out.len() > 1 { out.push(",") }
+        out.push("\n  {\"tool\": ${quoted(seat.id)}, \"plan\": ${quoted(seat.reading.plan)}, \"error\": ${quoted(trouble_key(seat.trouble))}, \"limits\": [")
+        for i in 0..seat.reading.limits.len() {
+            let l = seat.reading.limits[i]
+            let span: str = match l.span { .Session => "session", .Day => "day", .Week => "week", .Month => "month", .Other => "other" }
+            if i > 0 { out.push(",") }
+            out.push("\n    {\"span\": ${quoted(span)}, \"about\": ${quoted(l.about)}, \"left\": ${l.left(s.now)}, \"resets_at\": ${l.resets}, \"empty_at\": ${l.dry_at(s.now)}}")
+        }
+        out.push("], \"notes\": {")
+        for i in 0..seat.reading.notes.len() { out.push("${if i > 0 { ", " } else { "" }}${quoted(seat.reading.notes[i].name)}: ${quoted(seat.reading.notes[i].value)}") }
+        out.push("}}")
+    }
+    out.push("\n]\n")
+    out
+}
+
+pub fn as_text(s: State) -> str {
+    let out: str = ""
+    for seat in s.seats {
+        if !seat.followed() { continue }
+        out.push(seat.name)
+        if !seat.reading.plan.is_empty() { out.push(" · ${seat.reading.plan}") }
+        out.push("\n")
+        let says = seat.says(s.now, s.fr)
+        if !says.is_empty() { out.push("  $says\n") }
+        for l in seat.reading.limits {
+            let notes: Vec<str> = []
+            for note in [l.back(s.now, s.fr), l.warning(s.now, s.fr)] { if !note.is_empty() { notes.push(note.clone()) } }
+            out.push("  ${padded(l.name(s.fr), 20)}${padded(percent(l.left(s.now), s.fr), 8)}${std.text.join(notes, ", ")}\n")
+        }
+        for n in seat.reading.notes { out.push("  ${padded(n.name, 20)}${n.value}\n") }
+    }
+    if out.is_empty() { pick(s.fr, "Aucun outil connecté sur ce Mac.\n", "No tool is signed in on this Mac.\n") } else { out }
+}
+
+fn padded(s: str, wide: u64) -> str {
+    let out = s.clone()
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    for _ in n..std.num.max<u64>(wide, n) { out.push(" ") }
+    out
+}
+
+/// `ichor ask NAME`, for the panel: what `heard` reads.
+pub fn answer_of(id: str) -> u8 needs { Reach, mac.Web } {
+    std.sys.Stdio.write_out(ask_added(id)) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+pub fn command(args: Vec<str>) -> u8 needs { Reach } {
+    if args[0] == "--version" {
+        std.sys.Stdio.write_out("Ichor $VERSION\n") catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
+    if args[0] == "tools" && args.len() == 1 { return list_tools() }
+    if args[0] == "key" && args.len() == 2 { return keep_key(args[1]) }
+    let json = args.len() == 2 && args[1] == "--json"
+    if args[0] != "status" || (args.len() > 1 && !json) {
+        let asked = args[0] == "help" || args[0] == "--help" || args[0] == "-h"
+        if !asked { std.sys.Stdio.eprintln(HELP.trim()); return 2 }
+        std.sys.Stdio.write_out(HELP) catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
+    let s = State.new(mac.Sys.speaks_french() == 1)
+    s.prefs = load_prefs()
+    s.prefs.health = false
+    s.offers = offers()
+    s.sit()
+    s.now = clock()
+    let until: i64 = s.now + 65
+    round(mut s, .Due)
+    while s.now < until && s.waits() {
+        mac.Sys.wait(1000)
+        while mac.Sys.next_event() != mac.EV_NONE {}
+        s.now = clock()
+        let _ = collect(mut s)
+    }
+    std.sys.Stdio.write_out(if json { as_json(s) } else { as_text(s) }) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+fn list_tools() -> u8 needs { Reach } {
+    let kept = load_keys()
+    let out: str = ""
+    for o in offers() {
+        let needs_: Vec<str> = []
+        for f in o.fields { if f.required { needs_.push(f.title.clone()) } }
+        let ready = o.settings(kept) is .Some(_)
+        out.push("${padded(o.id, 20)}${padded(o.name, 26)}${if ready { "ready" } else { "needs ${std.text.join(needs_, ", ")}" }}\n")
+    }
+    std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+/// One value a line, in the order `ichor tools` tells them. Never as an argument, which others can see.
+fn keep_key(id: str) -> u8 needs { Reach } {
+    for o in offers() {
+        if o.id != id { continue }
+        let lines = file("/dev/stdin").lines()
+        let typed: Vec<Setting> = []
+        for i in 0..std.num.min<u64>(o.fields.len(), lines.len()) { typed.push(Setting { key: o.fields[i].key.clone(), value: lines[i].clone() }) }
+        if typed.is_empty() { std.sys.Stdio.eprintln("ichor: nothing was given"); return 2 }
+        keep_keys(id, typed)
+        let p = load_prefs()
+        let known = false
+        for i in 0..p.tools.len() { if p.tools[i].id == id { p.tools[i].follow = .On; known = true } }
+        if !known { p.tools.push(Pick { id: id.clone(), follow: .On }) }
+        save_prefs(p)
+        return 0
+    }
+    std.sys.Stdio.eprintln("ichor: there is no tool named $id, see `ichor tools`")
+    2
+}
+
+pub fn costs(args: Vec<str>) -> u8 needs { Reach, std.tasks.Tasks } {
+    let s = count(read_journals(clock()), prices_from(PRICES))
+    let fr = mac.Sys.speaks_french() == 1
+    let how: str = if args.len() > 1 { args[1].clone() } else { "" }
+    let out = if how == "--table" { s.written() } else if how == "--json" { s.as_json() } else { s.as_text(day_of(clock()), fr) }
+    std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+fn Spend.as_json(s: Spend) -> str {
+    let out = "["
+    for c in s.cells {
+        if out.len() > 1 { out.push(",") }
+        let date = std.time.civil_from_days(c.day)
+        out.push("\n  {\"tool\": ${quoted(c.who.key())}, \"day\": \"${date.year}-${two(date.month.to_u64())}-${two(date.day.to_u64())}\", \"model\": ${quoted(s.names[c.model])}, \"folder\": ${quoted(s.names[c.place])}, \"answers\": ${c.answers}, \"tokens\": ${c.tokens}, \"dollars\": ${c.cost}}")
+    }
+    out.push("\n]\n")
+    out
+}
+
+fn Spend.as_text(s: Spend, today: i64, fr: bool) -> str {
+    let out: str = ""
+    for who in [Who.Claude, Who.Codex] {
+        let month = s.total(who, today - 29, today)
+        if month.tokens == 0 { continue }
+        out.push("${who.name()}\n")
+        let spans: [i64; 3] = [1, 7, 30]
+        for n in spans {
+            let t = s.total(who, today - n + 1, today)
+            let name = if n == 1 { pick(fr, "Aujourd’hui", "Today") } else if fr { "$n jours" } else { "$n days" }
+            out.push("  ${padded(name, 20)}${padded(money(t.cost, fr), 12)}${many(t.tokens, fr)}\n")
+        }
+        for m in s.shares(who, today - 29, today, false) { out.push("  ${padded(m.name, 20)}${padded(money(m.cost, fr), 12)}${many(m.tokens, fr)}\n") }
+    }
+    if out.is_empty() { pick(fr, "Rien dans les journaux de Claude Code ni de Codex.\n", "Nothing in the journals of Claude Code or Codex.\n") } else { out }
+}

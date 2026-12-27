@@ -1,0 +1,207 @@
+namespace ichor
+
+fn claude() -> Seat { Seat { who: .Claude, id: "claude", name: "Claude", here: true, asked: 4, key: Key { token: "a", plan: "Max 5x" } } }
+
+test "a good answer" {
+    let s = claude()
+    s.hear(200, 0, CLAUDE, NOW, 300)
+    assert s.asked == 0 && s.read_at == NOW && s.trouble == .None
+    assert s.reading.plan == "Max 5x" && s.reading.limits.len() == 3
+    assert s.next == NOW + 300
+    // The session starts again in 100 seconds: do not wait 300.
+    s.hear(200, 0, CLAUDE, 1798324700, 300)
+    assert s.next == 1798324805
+}
+
+test "a bad answer keeps the last numbers" {
+    let s = claude()
+    s.hear(200, 0, CLAUDE, NOW, 300)
+    s.hear(0, 0, "", NOW + 300, 300)
+    assert s.trouble == .Offline && s.next == NOW + 360 && s.reading.limits.len() == 3 && s.read_at == NOW
+    s.hear(500, 0, "", NOW + 360, 300)
+    assert s.trouble == .Refused(500)
+    s.hear(200, 0, "{}", NOW + 660, 300)
+    assert s.trouble == .Strange && s.reading.limits.len() == 3
+    s.hear(401, 0, "", NOW + 960, 300)
+    assert s.trouble == .SignedOut && s.key.token.is_empty()
+}
+
+test "asked too often: longer each time, and at least as long as it says" {
+    assert wait_for(0, 0) == 300 && wait_for(0, 2) == 1200 && wait_for(0, 50) == 4800
+    assert wait_for(2000, 0) == 2000 && wait_for(9999999, 0) == 6 * HOUR && wait_for(-5, 0) == 300
+    let s = claude()
+    s.hear(429, 0, "", NOW, 300)
+    s.hear(429, 0, "", NOW, 300)
+    assert s.next == NOW + 600 && s.trouble == .Busy
+    s.hear(200, 0, CLAUDE, NOW, 300)
+    assert s.misses == 0
+}
+
+test "warnings: once when low, once when it starts again" {
+    let s = claude()
+    s.reading.limits.push(Limit { span: .Session, used: 92.0, resets: NOW + 3600, long: 5 * HOUR })
+    assert s.news(NOW, 0, true) is .None && s.news(NOW, 5, true) is .None
+    let .Some(n) = s.news(NOW, 10, true) else { assert false; return }
+    assert n.title == "Claude\u{a0}: plus que 8\u{a0}%" && n.body == "Session. Repart dans 1\u{a0}h\u{a0}00" && n.event == "low" && n.limit == "session"
+    assert s.news(NOW, 10, true) is .None
+    let .Some(again) = s.news(NOW + 3600, 10, false) else { assert false; return }
+    assert again.title == "Claude is back" && again.event == "back"
+    assert s.news(NOW + 3600, 10, false) is .None
+}
+
+fn with(id: str, name: str, who: Who, l: Limit) -> Seat { Seat { who, id: id.clone(), name: name.clone(), here: true, read_at: NOW, reading: Reading { limits: [l.clone()] } } }
+
+test "the icon speaks of the lowest tool, or of the chosen one" {
+    let s = State.new(true)
+    s.now = NOW
+    assert s.on_icon() is .None && s.front() is .None
+    s.seats[0] = with("claude", "Claude", .Claude, Limit { span: .Session, used: 20.0, resets: NOW + 7200, long: 5 * HOUR })
+    s.seats[2] = with("copilot", "Copilot", .Copilot, Limit { span: .Month, used: 70.0, long: 30 * DAY })
+    assert s.on_icon() is .Some(a) && a == 2
+    s.prefs.bar = "claude"
+    assert s.on_icon() is .Some(b) && b == 0
+    assert s.tip(0) == "Claude\nSession\u{a0}: 80\u{a0}%"
+    assert s.beside(0) == "80"
+    s.prefs.beside = .Time
+    assert s.beside(0) == "2h" && s.beside(2) == "30"
+    s.seats[0].follow = .Off
+    assert !s.seats[0].followed() && s.on_icon() is .Some(d) && d == 2
+    assert s.rest() == 1
+}
+
+test "the tools sit in the order of the settings, and one that is gone is left out" {
+    let s = State.new(false)
+    s.offers = [Offer { id: "zai", name: "z.ai" }]
+    s.prefs = Prefs.parse("shown = zai\n[tools]\nzai = on\nnobody = on\ncodex = off\nzai = off\n")
+    s.sit()
+    assert s.seats.len() == 6 && s.seats[0].id == "zai" && s.seats[0].who == .Added && s.seats[1].id == "codex" && s.seats[1].follow == .Off
+    assert s.shown == 0 && s.front() is .Some(f) && f == 0
+    s.write_tools()
+    assert s.prefs.tools.len() == 6 && s.prefs.tools[2].id == "claude"
+}
+
+test "how often to ask: as set, or as you use it" {
+    let s = State.new(false)
+    s.now = NOW
+    assert s.pace() == 300
+    s.prefs.every = BY_HAND
+    assert s.pace() > 30 * DAY
+    s.prefs.every = ADAPTIVE
+    s.opened_at = NOW - 60
+    assert s.pace() == 120
+    s.opened_at = NOW - 5 * HOUR
+    assert s.pace() == 1800
+    s.opened_at = NOW
+    s.low_power = true
+    assert s.pace() == 1800
+}
+
+test "what goes wrong at a service, told once it is worth telling" {
+    assert read_health(.Claude, "{\"status\":{\"indicator\":\"none\",\"description\":\"All good\"},\"incidents\":[]}") == ""
+    assert read_health(.Claude, "{\"status\":{\"indicator\":\"minor\"},\"incidents\":[{\"name\":\"old\",\"status\":\"resolved\",\"impact\":\"major\"},{\"name\":\"Slow answers\",\"status\":\"investigating\",\"impact\":\"minor\"}]}") == "Slow answers"
+    assert read_health(.Copilot, "{\"status\":{\"indicator\":\"major\"},\"components\":[{\"name\":\"Actions\",\"status\":\"major_outage\"},{\"name\":\"Copilot\",\"status\":\"operational\"}]}") == ""
+}
+
+test "levels: a line when it changes, and the old ones are forgotten" {
+    let s = Levels {}
+    let r = Reading { limits: [Limit { span: .Week, about: "Big one", used: 40.0, resets: NOW + DAY, long: WEEK }] }
+    let line = s.note("claude", r, NOW)
+    assert line == "$NOW claude week:Big_one 60\n" || line == "$NOW claude week:Big_one 60.0\n"
+    assert s.note("claude", r, NOW + 60) == ""
+    r.limits[0].used = 41.0
+    assert !s.note("claude", r, NOW + 120).is_empty()
+    let again = Levels.parse(s.written(), NOW + 200)
+    let seen = again.since("claude", r.limits[0], NOW + 100)
+    assert seen.len() == 1 && seen[0].left == 59.0
+    assert Levels.parse("$line${NOW - 90 * DAY} claude week 3\nbroken\n$NOW claude week 400\n", NOW).all.len() == 1
+}
+
+test "a vial: the right shape, and never a character that is not one" {
+    let a = Vial { wide: 13, high: 22, size: 6.5, left: 50.0, even: -1.0 }
+    for level in [0.0f64, 0.004, 0.37, 0.985, 1.0] {
+        let liquid: u64 = 0
+        for t in [0.0f64, 17.0, 100000.0] {
+            for y in 0..a.high { for x in 0..a.wide {
+                let (c, m) = a.at(x, y, level, t)
+                assert c >= 32 && c < 127
+                if t == 0.0 && y >= NECK && y + 1 < a.high && (m == .Deep || m == .Dim || m == .Mid || m == .Bright || m == .Foam) { liquid += 1 }
+            } }
+        }
+        if level == 0.0 { assert liquid == 0 }
+        if level == 1.0 { assert liquid == 11 * 15 }
+    }
+}
+
+test "the vials fill up once the panel is on the screen, and again for another tool" {
+    let s = State.new(false)
+    s.seats[0] = with("claude", "Claude", .Claude, Limit { span: .Session, used: 20.0, long: 5 * HOUR })
+    s.seats[1] = with("codex", "Codex", .Codex, Limit { span: .Session, used: 20.0, long: 5 * HOUR })
+    assert s.risen_to() == 0.0
+    s.risen = true
+    let last: f64 = -1.0
+    for _ in 0..RISE {
+        assert s.risen_to() > last && s.risen_to() < 1.0
+        last = s.risen_to()
+        s.frame += 1
+    }
+    assert s.risen_to() == 1.0 && !s.rising()
+    s.poured = s.frame
+    assert s.risen_to() == 0.0
+    s.calm = true
+    assert s.risen_to() == 1.0 && !s.flows()
+}
+
+test "the charts in letters: every column to its height, whatever the numbers" {
+    for (n, each) in [(7u64, 13u64), (13, 7), (30, 3), (90, 1)] {
+        let costs: Vec<f64> = []
+        for i in 0..n { costs.push(if i == 0 { 10.0 } else if i == 1 { 0.0 } else if i == 2 { 0.0001 } else { 5.0 }) }
+        let a = chart_sheet(costs, n - 1, each, 10, 1.0)
+        assert a.wide == n * each && a.high == 10
+        // The dearest goes to the top, half of it to the middle. Next to nothing is too low for characters.
+        assert !a.is_free(0, 0) && a.is_free(3 * each, 4) && !a.is_free(3 * each, 5)
+        assert a.is_free(each, 9) && a.is_free(2 * each, 9)
+        for c in a.marks { assert c >= 32 && c < 127 }
+        // Before they fill up there is nothing.
+        let none = chart_sheet(costs, 0, each, 10, 0.0)
+        for y in 0..10u64 { assert none.line(y).trim().is_empty() }
+    }
+    let nothing = chart_sheet([0.0, 0.0], 0, 3, 5, 1.0)
+    assert nothing.line(4).trim().is_empty()
+}
+
+test "the curve of a limit: full when it started, down to now, then where this pace leads" {
+    let now: i64 = 1798365600
+    let week = Limit { span: .Week, used: 75.0, resets: now + 3 * DAY, long: WEEK }
+    let seen: Vec<Level> = [Level { at: now - 5 * DAY, left: 12.0 }, Level { at: now - 2 * DAY, left: 80.0 }, Level { at: now - DAY, left: 80.0 }]
+    let a = Curve.of(week, seen, now)
+    assert a.known && a.past.len() == 61 && a.past[0].0 == 0.0 && a.past[0].1 == 100.0
+    assert a.now.1 == 25.0 && a.past[60].0 == a.now.0 && a.past[60].1 == 25.0 && std.f64.abs(a.now.0 - 4.0 / 7.0) < 0.0001
+    // It never goes back in time, nor up again.
+    for i in 1..61u64 { assert a.past[i].0 >= a.past[i - 1].0 && a.past[i].1 <= a.past[i - 1].1 }
+    let .Some(end) = a.end else { assert false; return }
+    assert end.1 == 0.0 && end.0 > a.now.0 && end.0 < 1.0
+    // Slow enough to last: it ends with something left.
+    let .Some(fine) = Curve.of(Limit { span: .Week, used: 20.0, resets: week.resets, long: WEEK }, [], now).end else { assert false; return }
+    assert fine.0 == 1.0 && fine.1 == 65.0
+    // Empty, or nobody says when it starts again.
+    assert Curve.of(Limit { span: .Week, used: 100.0, resets: week.resets, long: WEEK }, [], now).end is .None
+    let unknown = Curve.of(Limit { span: .Other, used: 30.0, long: 0 }, [], now)
+    assert !unknown.known && unknown.end is .None && unknown.past.len() == 61 && unknown.past[0].1 == 70.0
+    assert Limit { span: .Week, used: 11.5, long: 0 }.facts("Claude", now, 0, false)[0].value == "11%"
+    assert week.facts("Claude", now, 0, false).len() == 4 && week.facts("Claude", now, 0, false)[0].bad
+}
+
+test "a year is told by month, and nothing is counted twice" {
+    let s = Spend {}
+    s.names = ["m", "p"]
+    // 27 December 2026.
+    let today: i64 = 20814
+    for d in 0..400i64 { s.cells.push(Cell { who: .Claude, day: today - d, model: 0, place: 1, answers: 1, tokens: 10, cost: 1.0 }) }
+    let year = s.bars(.Claude, today, 365, false)
+    assert year.len() == 13 && year[12].name == "Dec 2026" && year[0].name == "Dec 2025" && year[12].sum.cost == 27.0
+    let all: f64 = 0.0
+    for m in year { all += m.sum.cost }
+    assert all == 365.0
+    let week = s.bars(.Claude, today, 7, true)
+    assert week.len() == 7 && week[6].name == day_name(today, true) && week[0].sum.tokens == 10
+}

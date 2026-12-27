@@ -1,0 +1,172 @@
+/// The servers you run yourself, or that your team does: you type their address.
+namespace ichor
+
+/// The address of one, without the "/v1" some paste with it.
+fn Talk.root(t: Talk, name: str, usual: str) -> str {
+    let s = t.server(name, usual)
+    if s.ends_with("/v1/usage") { s = s[0..s.len() - 6].clone() }
+    if s.ends_with("/v1") { s[0..s.len() - 3].clone() } else { s }
+}
+
+/// When a window of `long` seconds that began at `from` starts again.
+fn next_turn(from: i64, long: i64, now: i64) -> i64 {
+    if from <= 0 || long <= 0 { return 0 }
+    if now < from { from + long } else { from + ((now - from) / long + 1) * long }
+}
+
+fn shorter(a: i64, b: i64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// Days, weeks and months may follow the calendar there or not: nobody says, so neither do we.
+fn bifrost_turn(v: std.json.Value, path: str, word: str, now: i64) -> i64 {
+    for unit in ["d", "w", "M", "Q", "Y"] { if word.ends_with(unit) { return 0 } }
+    next_turn(moment(v, path), period_of(word), now)
+}
+
+fn ask_bifrost(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("${t.server("BIFROST_BASE_URL", "")}/api/governance/virtual-keys/quota", "x-bf-vk: ${t.key("BIFROST_API_KEY")}")?
+    if seek(v, "virtual_key_name") is .None && seek(v, "is_active") is .None { fail strange() }
+    let r = Reading {}
+    let all = members(v, "budgets")
+    all.sort_by { a, b => shorter(period_of(text(a, "reset_duration")), period_of(text(b, "reset_duration"))) }
+    for b in all {
+        let of = num(b, "max_limit") ?? 0.0
+        let mode = text(b, "override_mode")
+        if of > 0.0 && (mode == "forever" || (mode == "cycles" && (num(b, "override_cycles_remaining") ?? 0.0) > 0.0)) { of += num(b, "override_amount") ?? 0.0 }
+        let used = num(b, "current_usage") ?? 0.0
+        let word = text(b, "reset_duration")
+        if of > 0.0 && r.limits.len() < 2 { r.budget("Budget", used, of, "USD", bifrost_turn(b, "last_reset", word, t.now), period_of(word)) }
+        if of <= 0.0 { r.cash("Spent", .Some(used), "USD") }
+    }
+    let rates = members(v, "rate_limits")
+    if rates.is_empty() { if seek(v, "rate_limit") is .Some(one) { rates.push(one.to_owned()) } }
+    for one in rates {
+        for kind in ["token", "request"] {
+            let word = text(one, "${kind}_reset_duration")
+            let of = num(one, "${kind}_max_limit") ?? 0.0
+            let used = num(one, "${kind}_current_usage") ?? 0.0
+            if of <= 0.0 || r.limits.len() >= 6 { continue }
+            r.limits.push(Limit { span: .Other, about: "${title(kind)}s", used: used * 100.0 / of, resets: bifrost_turn(one, "${kind}_last_reset", word, t.now), long: period_of(word), said: "${amount(used)} / ${amount(of)}" })
+        }
+    }
+    if no(v, "is_active") { r.note("Status", "Key switched off") }
+    if r.limits.is_empty() && r.notes.is_empty() { r.note("Limit", "None") }
+    r
+}
+
+fn ask_clawrouter(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("${t.root("CLAWROUTER_BASE_URL", "https://clawrouter.openclaw.ai")}/v1/usage", bearer(t.key("CLAWROUTER_API_KEY")))?
+    let r = Reading {}
+    let window = text(v, "budget.windowKey")
+    let from = if window.len() >= 7 { instant("${window[window.len() - 7..window.len()]}-01") } else { 0 }
+    let to = if from > 0 { next_month(from) } else { 0 }
+    let of = millionths(v, "budget.limitMicros") ?? 0.0
+    let used = millionths(v, "budget.spentMicros") ?? -1.0
+    if used >= 0.0 && of > 0.0 { r.budget("", used, of, "USD", to, month_before(to)) }
+    else { r.cash("Spent this month", millionths(v, "usage.summary.actualCostMicros"), "USD") }
+    r.count("Requests", num(v, "usage.summary.requestCount"), "")
+    r
+}
+
+fn ask_litellm(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let site = t.root("LITELLM_BASE_URL", "")
+    let heads = bearer(t.key("LITELLM_API_KEY"))
+    let a = t.raw("GET", "$site/key/info", heads, "")
+    let r = Reading {}
+    if a.status == 401 || a.status == 403 || a.status == 404 {
+        // A server that keeps its management for itself: only what was spent is left to ask.
+        for who in ["key", "user"] {
+            let b = t.raw("GET", "$site/$who/spend/report?start_date=${day_text(month_start(t.now))}&end_date=${day_text(t.now)}", heads, "")
+            if b.status == 401 || b.status == 403 || b.status == 404 { continue }
+            r.cash("Spent this month", .Some(total_of(opened(b)?, "", "total_cost")), "USD")
+            return r
+        }
+        fail signed_out()
+    }
+    let v = opened(a)?
+    let user = text(v, "info.user_id")
+    let team = text(v, "info.team_id")
+    if user.is_empty() && team.is_empty() { fail said("This key belongs to nobody, so it has no budget to read.") }
+    let mine = if user.is_empty() { nothing() } else { t.get("$site/user/info?user_id=${escaped(user)}", heads)? }
+    litellm_budget(mine, "user_info.", "Personal", mut r)
+    let teams = members(mine, "teams")
+    if !team.is_empty() && r.limits.is_empty() {
+        let w = t.maybe("$site/team/info?team_id=${escaped(team)}", heads)
+        for m in members(w, "team_memberships") {
+            if user.is_empty() || text(m, "user_id") != user || text(m, "team_id") != team { continue }
+            // A ceiling of their own, or else the one of every member.
+            let own = (num(m, "litellm_budget_table.max_budget") ?? 0.0) > 0.0
+            let of = if own { num(m, "litellm_budget_table.max_budget") } else { num(w, "team_info.team_member_budget_table.max_budget") }
+            let resets = if own { moment(m, "litellm_budget_table.budget_reset_at") } else { moment(w, "team_info.team_member_budget_table.budget_reset_at") }
+            r.budget("Personal", num(m, "spend") ?? 0.0, of ?? 0.0, "USD", resets, 0)
+        }
+        if seek(w, "team_info") is .Some(i) { teams = [i.to_owned()] }
+    }
+    for one in teams {
+        let name = text(one, "team_alias")
+        if text(one, "team_id") == team { litellm_budget(one, "", if name.is_empty() { "Team" } else { "Team $name" }, mut r) }
+    }
+    if r.limits.is_empty() {
+        r.cash("Spent", num(mine, "user_info.spend"), "USD")
+        if r.notes.is_empty() { for one in teams { r.cash("Spent", num(one, "spend"), "USD") } }
+    }
+    r
+}
+
+fn litellm_budget(v: std.json.Value, at: str, name: str, mut r: Reading) {
+    let of = num(v, "${at}max_budget") ?? 0.0
+    if of <= 0.0 { return }
+    let used = num(v, "${at}spend") ?? 0.0
+    r.limits.push(Limit { span: .Other, about: name.clone(), used: used * 100.0 / of, resets: moment(v, "${at}budget_reset_at"), long: period_of(text(v, "${at}budget_duration")), said: "${sum(used, "USD")} / ${sum(of, "USD")}" })
+}
+
+fn ask_llmman(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let k = t.key("LLMMAN_API_KEY")
+    let v = t.get("${t.root("LLMMAN_HOST", "http://127.0.0.1:17434")}/llmman/node", if k.is_empty() { "" } else { bearer(k) })?
+    if seek(v, "memory") is .None { fail strange() }
+    let r = Reading {}
+    for kind in ["loaded", "stored"] {
+        let found = members(v, kind)
+        let all: f64 = 0.0
+        for m in found { all += m.as_f64() ?? 0.0 }
+        if kind == "loaded" { r.part("Memory", all / 1000000000.0, (num(v, "memory") ?? 0.0) / 1000000000.0, "GB", 0, 0) }
+        r.note(title(kind), "${found.len()} ${if found.len() == 1 { "model" } else { "models" }}, ${amount(all / 1000000000.0)} GB")
+    }
+    r
+}
+
+fn ask_llmproxy(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("${t.root("LLM_PROXY_BASE_URL", "")}/v1/quota-stats", bearer(t.key("LLM_PROXY_API_KEY")))?
+    if seek(v, "providers") is .None { fail strange() }
+    let left: f64 = 200.0
+    let resets: i64 = 0
+    for p in members(v, "providers") {
+        for g in members(p, "quota_groups") {
+            if num(g, "remaining_percent") is .Some(n) { left = std.num.min<f64>(left, n) }
+            let back = moment(g, "reset_time")
+            if back > t.now && (resets == 0 || back < resets) { resets = back }
+        }
+    }
+    let r = Reading {}
+    if left <= 100.0 { r.limit("Quota", 100.0 - left, resets, 0) }
+    r.cash("Spent, about", .Some(num(v, "summary.approx_cost") ?? total_of(v, "providers", "approx_cost")), "USD")
+    r.count("Requests", .Some(num(v, "summary.total_requests") ?? total_of(v, "providers", "total_requests")), "")
+    r.count("Tokens", num(v, "summary.total_tokens"), "")
+    r.note("Working keys", "${amount(total_of(v, "providers", "active_count"))} of ${amount(total_of(v, "providers", "credential_count"))}")
+    r
+}
+
+fn ask_sub2api(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("${t.root("SUB2API_BASE_URL", "")}/v1/usage?days=30&timezone=UTC", bearer(t.key("SUB2API_API_KEY")))?
+    if no(v, "isValid") { fail signed_out() }
+    let r = Reading { plan: text(v, "planName") }
+    let names: [str; 3] = ["daily", "weekly", "monthly"]
+    let long: [i64; 3] = [DAY, WEEK, 30 * DAY]
+    for i in 0..3u64 { r.budget("Plan", num(v, "subscription.${names[i]}_usage_usd") ?? 0.0, num(v, "subscription.${names[i]}_limit_usd") ?? 0.0, "USD", 0, long[i]) }
+    if seek(v, "subscription") is .None { r.budget("Quota", num(v, "quota.used") ?? 0.0, num(v, "quota.limit") ?? 0.0, text(v, "quota.unit"), 0, 0) }
+    for l in members(v, "rate_limits") { r.budget("Rate", num(l, "used") ?? 0.0, num(l, "limit") ?? 0.0, "USD", moment(l, "reset_at"), period_of(text(l, "window"))) }
+    r.cash("Balance", num(v, "balance"), text(v, "unit"))
+    let ends = moment(v, "subscription.expires_at")
+    if ends == 0 { ends = moment(v, "expires_at") }
+    if ends > 0 { r.note("Until", day_text(ends)) }
+    r
+}

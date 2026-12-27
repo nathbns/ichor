@@ -1,0 +1,198 @@
+/// The page of one limit: what is left in large, how it went down on a chart you can read, and four facts.
+namespace ichor
+
+const HERO_H: f32 = 86.0
+const PLOT_H: f32 = 132.0
+/// The chart, without the numbers on its right.
+const PLOT_W: f32 = 268.0
+const FACT_H: f32 = 32.0
+
+/// How a limit went down, and where it goes. Across, from 0 when it started to 1 when it starts again; up, what is left.
+struct Curve {
+    past: Vec<(f64, f64)>
+    /// Where we are now.
+    now: (f64, f64)
+    /// Where this pace leads, when it can be told.
+    end: Option<(f64, f64)>
+    known: bool
+    from: i64
+    to: i64
+}
+
+fn Curve.of(l: Limit, seen: Vec<Level>, now: i64) -> Curve {
+    let known = l.resets > now && l.long > 0
+    let from: i64 = if known { l.resets - l.long } else { now - WEEK }
+    let to: i64 = if known { l.resets } else { now }
+    let long = std.num.max<f64>((to - from).to_f64(), 1.0)
+    let left = l.left(now)
+    // It was full when it started; then what we saw.
+    let points: Vec<(i64, f64)> = []
+    if known { points.push((from, 100.0)) }
+    for one in seen { if one.at >= from && one.at <= now { points.push((one.at, one.left)) } }
+    points.push((now, left))
+    let here = std.num.clamp<f64>((now - from).to_f64() / long, 0.0, 1.0)
+    // As many steps as a canvas can draw.
+    let steps: u64 = 60
+    let past: Vec<(f64, f64)> = []
+    let k: u64 = 0
+    for i in 0..steps + 1 {
+        let part = here * i.to_f64() / steps.to_f64()
+        let at = from.to_f64() + part * long
+        while k + 1 < points.len() && points[k + 1].0.to_f64() <= at { k += 1 }
+        let (t0, one) = points[k]
+        if k + 1 >= points.len() || t0.to_f64() > at { past.push((part, one)); continue }
+        let (t1, two) = points[k + 1]
+        past.push((part, one + (two - one) * (at - t0.to_f64()) / std.num.max<f64>((t1 - t0).to_f64(), 1.0)))
+    }
+    past[steps] = (here, left)
+    let dry = l.dry_at(now)
+    let gone = (now - from).to_f64()
+    let end: Option<(f64, f64)> = if !known || gone <= 0.0 || left <= 0.0 { .None }
+        else if dry > 0 { .Some(((dry - from).to_f64() / long, 0.0)) }
+        else { .Some((1.0, std.num.clamp<f64>(100.0 - l.used * l.long.to_f64() / gone, 0.0, left))) }
+    Curve { past, now: (here, left), end, known, from, to }
+}
+
+/// What was left there, between the points we have.
+fn Curve.level(a: Curve, x: f64) -> f64 {
+    for i in 1..a.past.len() {
+        let ((x0, one), (x1, two)) = (a.past[i - 1], a.past[i])
+        if x <= x1 { return if x1 > x0 { one + (two - one) * (x - x0) / (x1 - x0) } else { two } }
+    }
+    a.now.1
+}
+
+struct Fact { name: str, value: str, bad: bool = false }
+
+/// What to know about it, the most useful first. What is used and what is left always make 100.
+fn Limit.facts(l: Limit, tool: str, now: i64, zone: i64, fr: bool) -> Vec<Fact> {
+    let rows: Vec<Fact> = []
+    let known = l.resets > now && l.long > 0
+    let even = l.even(now)
+    let left = l.left(now)
+    if even >= 0.0 && left > 0.0 {
+        let dry = l.dry_at(now)
+        rows.push(if dry > 0 { Fact { name: pick(fr, "À ce rythme", "At this pace"), value: "${pick(fr, "vide", "empty")} ${when(dry, now, zone, fr)}", bad: true } } else { Fact { name: pick(fr, "À ce rythme", "At this pace"), value: pick(fr, "ça tiendra", "it will last") } })
+    }
+    if known { rows.push(Fact { name: pick(fr, "Repart", "Resets"), value: when(l.resets, now, zone, fr) }) }
+    rows.push(Fact { name: pick(fr, "Consommé", "Used"), value: percent((100 - whole(left)).to_f64(), fr) })
+    if even >= 0.0 {
+        let ahead = left - even
+        let by = percent(std.f64.abs(ahead), fr)
+        rows.push(Fact { name: pick(fr, "Face au rythme régulier", "Against a steady pace"), value: if std.f64.abs(ahead) < 1.0 { pick(fr, "pile dessus", "right on it") } else if ahead > 0.0 { if fr { "$by d’avance" } else { "$by ahead" } } else if fr { "$by de retard" } else { "$by behind" } })
+    }
+    if !l.said.is_empty() { rows.push(Fact { name: pick(fr, "Selon $tool", "In its words"), value: l.said.clone() }) }
+    rows
+}
+
+fn vial_height(s: State, i: u64) -> f32 {
+    let rows: u64 = if s.front() is .Some(f) && i < s.seats[f].reading.limits.len() { s.seats[f].reading.limits[i].facts("", s.now, s.zone, s.fr).len() } else { 0 }
+    HEAD_H + HERO_H + PLOT_H + 14.0 + 20.0 + 34.0 + rows.to_f32() * FACT_H + 12.0
+}
+
+/// Room for the round at the end of the line, above and below.
+const PLOT_EDGE: f32 = 7.0
+
+fn at(p: (f64, f64)) -> ui.canvas.Pt { ui.canvas.Pt.new(p.0.to_f32() * PLOT_W, PLOT_EDGE + (1.0 - p.1 / 100.0).to_f32() * PLOT_H) }
+
+/// The chart: the liquid under a line, the steady pace behind it, and where this pace leads.
+fn plot(mut v: ui.View<Msg>, a: Curve, bad: bool, look: Look) {
+    let l = look.liquid(a.now.1)
+    let high = PLOT_H
+    let floor = PLOT_EDGE + high
+    v.stack("plot", ui.Box { w: .Fixed(IN), h: .Fixed(high + 14.0) }) { mut v =>
+        v.decorative()
+        v.canvas_static("ground", ui.Size { w: PLOT_W, h: high + 14.0 }) { mut c =>
+            for level in [100.0f64, 50.0, 0.0] { c.line(at((0.0, level)), at((1.0, level)), ui.canvas.StrokeStyle { width: 1.0, ink: look.line }) }
+        }
+        // One column a point, with no edge between two of them. The line hides their steps.
+        v.row("liquid", ui.Box { w: .Fixed(PLOT_W), h: .Fixed(floor), align: .End }) { mut v =>
+            let (up, down) = (ui.Color.mix_srgb(l.deep, l.top, 0.5).with_alpha(if look.dark { 0.6 } else { 0.5 }), l.deep.with_alpha(if look.dark { 0.22 } else { 0.1 }))
+            for x in 0..(a.now.0 * PLOT_W.to_f64() + 0.5).to_u64() {
+                let tall = (a.level((x.to_f64() + 0.5) / PLOT_W.to_f64()) / 100.0).to_f32() * high
+                v.rect("x$x", ui.Box { w: .Fixed(1.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(up), gradient: .Some(ui.Gradient { from: up, to: down, vertical: true }) }) })
+            }
+        }
+        v.canvas_static("lines", ui.Size { w: PLOT_W + 8.0, h: high + 14.0 }) { mut c =>
+            if a.known { c.line(at((0.0, 100.0)), at((1.0, 0.0)), ui.canvas.StrokeStyle { width: 1.2, ink: look.faint }) }
+            if a.end is .Some(end) { c.line(at(a.now), at(end), pen(2.0, if bad { look.alarm } else { l.top.with_alpha(0.55) })) }
+            for i in 1..a.past.len() { c.line(at(a.past[i - 1]), at(a.past[i]), pen(2.4, look.strong(l))) }
+            if a.end is .Some(end) && bad { c.line(at(end), at(end), pen(7.0, look.alarm)) }
+            c.line(at(a.now), at(a.now), pen(11.0, look.ground))
+            c.line(at(a.now), at(a.now), pen(7.0, look.ink))
+        }
+        v.col("levels", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, align: .End }) { mut v =>
+            for (i, said) in [(0u64, "100"), (1, "50"), (2, "0")] { v.text("level$i", said, ink(mut v, 11.0, TEXT, look.faint)) }
+        }
+    }
+}
+
+/// The times under the chart. "now" stays clear of the two ends.
+fn times(mut v: ui.View<Msg>, a: Curve, s: State, look: Look) {
+    let font = ui.Font.sized(11.0, TEXT)
+    let first = when(a.from, s.now, s.zone, s.fr)
+    let last = if a.known { when(a.to, s.now, s.zone, s.fr) } else { pick(s.fr, "maintenant", "now") }
+    let here = pick(s.fr, "maintenant", "now")
+    let wide = v.measure_text(here, font)
+    let x = a.now.0.to_f32() * PLOT_W - wide / 2.0
+    let fits = a.known && x > v.measure_text(first, font) + 10.0 && x + wide < PLOT_W - v.measure_text(last, font) - 10.0
+    v.stack("times", ui.Box { w: .Fixed(PLOT_W), h: .Fixed(20.0) }) { mut v =>
+        v.row("ends", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.text("from", first, ink(mut v, 11.0, TEXT, look.faint))
+            v.space()
+            v.text("to", last, ink(mut v, 11.0, TEXT, look.faint))
+        }
+        if fits { v.row("now", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: x } }) { mut v => v.text("text", here, ink(mut v, 11.0, MEDIUM, look.ink)) } }
+    }
+}
+
+fn legend(mut v: ui.View<Msg>, a: Curve, bad: bool, s: State, look: Look) {
+    let l = look.liquid(a.now.1)
+    v.row("legend", ui.Box { h: .Fixed(34.0), align: .Center, gap: 5.0 }) { mut v =>
+        dot(mut v, "one", 7.0, look.strong(l))
+        v.text("left", pick(s.fr, "Ce qui reste", "What is left"), ink(mut v, 11.5, TEXT, look.soft))
+        if a.end is .Some(_) {
+            v.spacer("gap", .Fixed(6.0), .Fill)
+            dot(mut v, "two", 7.0, if bad { look.alarm } else { l.top.with_alpha(0.55) })
+            v.text("pace", pick(s.fr, "À ce rythme", "At this pace"), ink(mut v, 11.5, TEXT, look.soft))
+        }
+        if a.known {
+            v.spacer("gap2", .Fixed(6.0), .Fill)
+            dot(mut v, "three", 7.0, look.faint)
+            v.text("even", pick(s.fr, "Régulier", "Steady pace"), ink(mut v, 11.5, TEXT, look.soft))
+        }
+    }
+}
+
+fn vial_page(mut v: ui.View<Msg>, i: u64, s: State, look: Look) {
+    let .Some(f) = s.front() else { return }
+    let seat = s.seats[f]
+    if i >= seat.reading.limits.len() { title_row(mut v, seat.name, s, look); return }
+    let l = seat.reading.limits[i]
+    title_row(mut v, "${seat.name} · ${l.name(s.fr)}", s, look)
+    v.scroll("body", ui.Box { h: .Fill, pad: ui.Insets { left: PAD, right: PAD, bottom: 12.0 } }) { mut v =>
+        let bad = l.warning(s.now, s.fr)
+        v.col("hero", ui.Box { h: .Fixed(HERO_H), gap: 2.0 }) { mut v =>
+            v.row("much", ui.Box { h: .Hug, align: .Baseline, gap: 8.0 }) { mut v =>
+                v.text("left", percent(l.left(s.now), s.fr), ink(mut v, 40.0, STRONG, look.ink))
+                v.text("word", pick(s.fr, "restants", "left"), ink(mut v, 15.0, TEXT, look.soft))
+            }
+            v.text("said", if bad.is_empty() { l.back(s.now, s.fr) } else { bad.clone() }, ink(mut v, 14.0, STRONG, if bad.is_empty() { look.soft } else { look.alarm }))
+        }
+        let a = Curve.of(l, s.levels.since(seat.id, l, if l.resets > s.now && l.long > 0 { l.resets - l.long } else { s.now - WEEK }), s.now)
+        plot(mut v, a, !bad.is_empty(), look)
+        times(mut v, a, s, look)
+        legend(mut v, a, !bad.is_empty(), s, look)
+        let rows = l.facts(seat.name, s.now, s.zone, s.fr)
+        for k in 0..rows.len() {
+            v.rect("line$k", ui.Box { h: .Fixed(1.0), style: fill(mut v, look.line, 0.0) })
+            v.row_at("fact", k, ui.Box { h: .Fixed(FACT_H - 1.0), align: .Center }) { mut v =>
+                let told = fit(mut v, rows[k].value, 13.0, STRONG, 190.0)
+                let room = IN - 12.0 - v.measure_text(told, ui.Font.sized(13.0, STRONG))
+                v.text("name", fit(mut v, rows[k].name, 13.0, TEXT, room), ink(mut v, 13.0, TEXT, look.soft))
+                v.space()
+                v.text("value", told, ink(mut v, 13.0, STRONG, if rows[k].bad { look.alarm } else { look.ink }))
+            }
+        }
+    }
+}

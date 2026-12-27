@@ -1,0 +1,82 @@
+/// The colour of the liquid: the one you choose, and the shades made of it.
+namespace ichor
+
+pub struct Tint { pub key: str, pub fr: str, pub en: str, pub rgb: u32 }
+
+pub const TINTS: [Tint; 7] = [
+    Tint { key: "potion", fr: "Potion", en: "Potion", rgb: 0x4fd12b }
+    // The red of the logo of the language Ichor is written in.
+    Tint { key: "blood", fr: "Blood", en: "Blood", rgb: 0xdc1f3a }
+    Tint { key: "absinthe", fr: "Absinthe", en: "Absinthe", rgb: 0xb6dc1c }
+    Tint { key: "mint", fr: "Menthe", en: "Mint", rgb: 0x2fd3a7 }
+    Tint { key: "lagoon", fr: "Lagon", en: "Lagoon", rgb: 0x2ba8f0 }
+    Tint { key: "elixir", fr: "Élixir", en: "Elixir", rgb: 0x9a5bf5 }
+    Tint { key: "philtre", fr: "Philtre", en: "Philtre", rgb: 0xf05bb5 }
+]
+
+/// One of `TINTS` by its key, or yours as "#4fd12b". Anything else is the first.
+pub fn tint_of(name: str) -> u32 {
+    for t in TINTS { if t.key == name { return t.rgb } }
+    if name.starts_with("#") && name.len() == 7 {
+        if (try std.num.parse_u64_radix(name[1..7], 16)).ok() is .Some(n) { return n.to_u32() }
+    }
+    TINTS[0].rgb
+}
+
+/// "#4fd12b".
+pub fn hex(rgb: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for i in 0..6u32 {
+        let d = ((rgb >> (20 - i * 4)) & 15).to_u64()
+        out.push(digits[d..d + 1])
+    }
+    out
+}
+
+/// How much light a part of a colour gives, 0 to 1, and back.
+fn linear(part: u32) -> f64 {
+    let v = part.to_f64() / 255.0
+    if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+fn part_of(light: f64) -> u32 {
+    let l = std.num.clamp<f64>(light, 0.0, 1.0)
+    let v = if l <= 0.0031308 { l * 12.92 } else { 1.055 * std.f64.pow(l, 1.0 / 2.4) - 0.055 }
+    (v * 255.0 + 0.5).to_u32()
+}
+
+/// How bright a colour looks, 0 to 1.
+pub fn light_of(rgb: u32) -> f64 { linear(rgb >> 16 & 255) * 0.2126 + linear(rgb >> 8 & 255) * 0.7152 + linear(rgb & 255) * 0.0722 }
+
+/// The same hue, exactly as bright as `light`: what is written on it reads the same whatever the hue.
+pub fn shade(rgb: u32, light: f64) -> u32 {
+    let is = light_of(rgb)
+    if is <= 0.0001 { let grey = part_of(light); return grey << 16 | grey << 8 | grey }
+    let (r, g, b) = (linear(rgb >> 16 & 255), linear(rgb >> 8 & 255), linear(rgb & 255))
+    let most = std.num.max<f64>(r, std.num.max<f64>(g, b))
+    // As vivid as it can be, then some white for what is still missing.
+    let k = std.num.min<f64>(light / is, 1.0 / most)
+    let white = if is * k >= 0.9999 { 0.0 } else { std.num.max<f64>((light - is * k) / (1.0 - is * k), 0.0) }
+    let much = k * (1.0 - white)
+    part_of(r * much + white) << 16 | part_of(g * much + white) << 8 | part_of(b * much + white)
+}
+
+/// How bright a hue is at its most vivid, before any white: a green is, a red or a blue is not.
+fn vivid(rgb: u32) -> f64 {
+    let most = std.num.max<f64>(linear(rgb >> 16 & 255), std.num.max<f64>(linear(rgb >> 8 & 255), linear(rgb & 255)))
+    if most <= 0.0001 { 0.0 } else { light_of(rgb) / most }
+}
+
+/// The liquid of the icon: its top, its bottom and its surface. White letters read on the dark one, black
+/// letters on the light one. Between these bounds a hue stays vivid: blood is red, not pink.
+pub fn potion(rgb: u32, dark: bool) -> [u32; 3] {
+    let top = if dark { std.num.clamp<f64>(vivid(rgb), 0.27, 0.33) } else { std.num.clamp<f64>(vivid(rgb), 0.3, 0.62) }
+    if dark { [shade(rgb, top), shade(rgb, top * 0.35), shade(rgb, top * 1.88)] } else { [shade(rgb, top), shade(rgb, top * 0.71), shade(rgb, top * 0.45)] }
+}
+
+/// The liquid of the panel: deep, then its top.
+pub fn panel_liquid(rgb: u32, dark: bool) -> [u32; 2] {
+    let top = if dark { std.num.clamp<f64>(vivid(rgb), 0.3, 0.64) } else { std.num.clamp<f64>(vivid(rgb), 0.27, 0.52) }
+    [shade(rgb, top * 0.4), shade(rgb, top)]
+}

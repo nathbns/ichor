@@ -1,0 +1,237 @@
+/// Every tool you can add: what it needs from you here, how it is asked in the files named `ask_*.blood`.
+namespace ichor
+
+fn all_offers() -> Vec<Offer> {
+    let out = plan_offers()
+    for o in credit_offers() { out.push(o.clone()) }
+    for o in server_offers() { out.push(o.clone()) }
+    out
+}
+
+fn plan_offers() -> Vec<Offer> {
+    let doubao = offer("doubao", "Doubao", "https://console.volcengine.com/ark/", [key("ARK_API_KEY").or_env("VOLCENGINE_API_KEY").or_env("DOUBAO_API_KEY")])
+    doubao.note = "Each reading asks one word, which counts."
+    [
+        offer("abacus", "Abacus AI", "https://apps.abacus.ai/chatllm/admin/compute-points-usage", [cookies("apps.abacus.ai")])
+        offer("alibaba", "Alibaba Coding Plan", "https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=coding-plan#/efm/coding_plan", [
+            key("ALIBABA_CODING_PLAN_API_KEY").or_env("ALIBABA_QWEN_API_KEY").or_env("DASHSCOPE_API_KEY")
+            choice_of("REGION", "Region", [way("International", "https://modelstudio.console.alibabacloud.com"), way("China", "https://bailian.console.aliyun.com")])
+        ])
+        offer("amp", "Amp", "https://ampcode.com/settings", [key("AMP_API_KEY").called("Access token")])
+        offer("augment", "Augment", "https://app.augmentcode.com/account/subscription", [cookies("app.augmentcode.com")])
+        offer("chatbox", "Chatbox AI", "https://chatboxai.app", [key("CHATBOX_LICENSE_KEY").called("License key")])
+        offer("chutes", "Chutes", "https://chutes.ai", [key("CHUTES_API_KEY")])
+        offer("clinepass", "ClinePass", "https://app.cline.bot/dashboard/subscription?personal=true", [key("CLINE_API_KEY").or_env("CLINEPASS_API_KEY")])
+        offer("commandcode", "Command Code", "https://commandcode.ai/studio", [key("COMMAND_CODE_API_KEY").like("user_…")])
+        offer("devin", "Devin", "https://app.devin.ai/settings/usage", [
+            key("DEVIN_BEARER_TOKEN").called("Session token").like("After Bearer, in the quota request")
+            typed("DEVIN_ORGANIZATION", "Organization", "org-…").or_env("DEVIN_ORGANIZATION")
+        ])
+        offer("devpass", "DevPass", "https://devpass.llmgateway.io/dashboard", [key("DEVPASS_API_KEY").like("An LLM Gateway key")])
+        doubao
+        offer("factory", "Droid", "https://app.factory.ai/settings/api-keys", [key("FACTORY_API_KEY").like("fk-…")])
+        offer("gemini", "Gemini CLI", "", [typed("GEMINI_ACCESS_TOKEN", "Access token", "Found once you ran gemini").or_file("~/.gemini/oauth_creds.json", "access_token")])
+        offer("gitkraken", "GitKraken AI", "https://gitkraken.dev/account#ai-usage", [key("GITKRAKEN_API_TOKEN").called("Access token").like("After Bearer, in the usage request")])
+        offer("grok", "Grok", "", [key("GROK_OAUTH_TOKEN").called("Access token").like("Found once you ran grok login").or_file("~/.grok/auth.json", "key")])
+        offer("helmcode", "Helmcode", "https://cloud.helmcode.com/dashboard", [
+            cookies("cloud-api.helmcode.com")
+            choice_of("SITE", "Site", [way("Helmcode Cloud", "https://cloud-api.helmcode.com"), way("NaN Builders", "https://cloud-api.nan.builders")])
+        ])
+        offer("ibmbob", "IBM Bob", "https://bob.ibm.com", [key("BOBSHELL_API_KEY")])
+        offer("kilo", "Kilo", "https://app.kilo.ai/usage", [key("KILO_API_KEY").or_file("~/.local/share/kilo/auth.json", "kilo.access")])
+        offer("kimi", "Kimi Code", "https://www.kimi.com/code/console", [
+            key("KIMI_CODE_API_KEY").or_file("~/.kimi-code/credentials/kimi-code.json", "access_token")
+            choice_of("REGION", "Region", [way("China", "https://api.kimi.com"), way("International", "https://api.kimi.ai")])
+        ])
+        offer("manus", "Manus", "https://manus.im", [cookies("manus.im")])
+        offer("mimo", "Xiaomi MiMo", "https://mimo.mi.com/platform/console/balance", [
+            key("MIMO_API_KEY").called("Token plan key").like("tp-…")
+            choice_of("REGION", "Region", [way("China", "https://token-plan-cn.xiaomimimo.com"), way("Singapore", "https://token-plan-sgp.xiaomimimo.com")])
+        ])
+        offer("minimax", "MiniMax", "https://platform.minimax.io/user-center/payment/coding-plan?cycle_type=3", [
+            key("MINIMAX_CODING_API_KEY").called("Coding Plan key").like("sk-cp-…").or_env("MINIMAX_API_KEY")
+            choice_of("REGION", "Region", [way("International", "https://api.minimax.io"), way("China", "https://api.minimaxi.com")])
+        ])
+        offer("ollama", "Ollama", "https://ollama.com/settings", [key("OLLAMA_API_KEY").or_env("OLLAMA_KEY")])
+        offer("perplexity", "Perplexity", "https://www.perplexity.ai/account/usage", [cookies("www.perplexity.ai")])
+        offer("qoder", "Qoder", "https://qoder.com/account/usage", [cookies("qoder.com")])
+        offer("raycast", "Raycast", "https://www.raycast.com/settings", [cookies("www.raycast.com")])
+        offer("sakana", "Sakana AI", "https://console.sakana.ai/api-keys", [key("SAKANA_API_KEY")])
+        offer("stepfun", "StepFun", "https://platform.stepfun.com/plan-usage", [
+            key("STEPFUN_TOKEN").called("Oasis-Token cookie")
+            choice_of("REGION", "Region", [way("China", "https://platform.stepfun.com"), way("International", "https://platform.stepfun.ai")])
+        ])
+        offer("synthetic", "Synthetic", "https://dev.synthetic.new/docs/api/getting-started", [key("SYNTHETIC_API_KEY")])
+        offer("t3chat", "T3 Chat", "https://t3.chat/settings/customization", [cookies("t3.chat")])
+        offer("traecn", "Trae CN", "https://www.trae.cn/dashboard#usage", [cookies("api.trae.cn")])
+        offer("v0", "v0", "https://v0.app/settings/keys", [key("V0_API_KEY"), typed("V0_SCOPE", "Scope", "A project").or_env("V0_SCOPE").or_none()])
+        offer("warp", "Warp", "https://docs.warp.dev/reference/cli/api-keys", [key("WARP_API_KEY").like("wk-…").or_env("WARP_TOKEN")])
+        offer("xkiro", "xKiro", "https://xkiro.com", [key("XKIRO_API_KEY")])
+        offer("zai", "z.ai / GLM", "https://z.ai/manage-apikey/coding-plan/personal/my-plan", [
+            key("Z_AI_API_KEY").or_env("GLM_API_KEY").or_env("ZHIPU_API_KEY").or_env("ZHIPUAI_API_KEY").or_env("BIGMODEL_API_KEY")
+            choice_of("REGION", "Region", [way("International", "https://api.z.ai"), way("China", "https://open.bigmodel.cn")])
+        ])
+        offer("zed", "Zed", "https://dashboard.zed.dev", [cookies("cloud.zed.dev")])
+    ]
+}
+
+fn credit_offers() -> Vec<Offer> {
+    [
+        offer("abliteration", "abliteration.ai", "https://abliteration.ai/console", [key("ABLITERATION_API_KEY")])
+        offer("aerostack", "Aerostack", "https://app.aerostack.dev/settings/billing", [key("AEROSTACK_TOKEN").called("Account token")])
+        offer("aiand", "ai&", "https://console.aiand.com", [key("AIAND_API_KEY")])
+        offer("aixy", "Aixy", "https://dash.aixy-gateway.com", [key("AIXY_API_KEY")])
+        offer("atlascloud", "Atlas Cloud", "https://www.atlascloud.ai/console", [key("ATLASCLOUD_API_KEY")])
+        offer("cosmic", "Cosmic AI", "https://app.cosmicjs.com/account/api-tokens", [key("COSMIC_TOKEN").called("Access token"), typed("COSMIC_PROJECT_ID", "Project ID", "").or_env("COSMIC_PROJECT_ID")])
+        offer("deepgram", "Deepgram", "https://console.deepgram.com/project/", [key("DEEPGRAM_API_KEY"), typed("DEEPGRAM_PROJECT_ID", "Project ID", "All of them").or_env("DEEPGRAM_PROJECT_ID").or_none()])
+        offer("deepinfra", "DeepInfra", "https://deepinfra.com/dash", [key("DEEPINFRA_API_KEY").or_env("DEEPINFRA_TOKEN")])
+        offer("deepseek", "DeepSeek", "https://platform.deepseek.com/api_keys", [key("DEEPSEEK_API_KEY").or_env("DEEPSEEK_KEY")])
+        offer("elevenlabs", "ElevenLabs", "https://elevenlabs.io/app/developers/usage", [key("ELEVENLABS_API_KEY").like("With the user_read permission").or_env("XI_API_KEY")])
+        offer("exa", "Exa", "https://dashboard.exa.ai/api-keys", [key("EXA_SERVICE_KEY").called("Service key"), typed("EXA_API_KEY_ID", "ID of the key to follow", "").or_env("EXA_API_KEY_ID")])
+        offer("fal", "fal", "https://fal.ai/dashboard/keys", [key("FAL_KEY").like("With the billing permission")])
+        offer("fireworks", "Fireworks", "https://app.fireworks.ai", [key("FIREWORKS_API_KEY").or_env("FIREWORKS_KEY"), typed("ACCOUNT_SLUG", "Account", "If the key opens several").or_env("FIREWORKS_ACCOUNT_SLUG").or_none()])
+        offer("flora", "FLORA", "https://app.flora.ai/projects?openSettings=true&initialTab=apiKeys", [key("FLORA_API_KEY").like("With the billing permission"), typed("FLORA_WORKSPACE_ID", "Workspace ID", "ws_…").or_env("FLORA_WORKSPACE_ID")])
+        offer("futureagi", "Future AGI", "https://app.futureagi.com/dashboard/settings/usage-summary", [key("FI_API_KEY"), key("FI_SECRET_KEY").called("Secret key")])
+        offer("huggingface", "Hugging Face", "https://huggingface.co/settings/tokens", [key("HF_TOKEN").called("Access token").like("hf_…").or_env("HUGGING_FACE_HUB_TOKEN")])
+        offer("hyper", "Charm Hyper", "https://hyper.charm.land", [key("HYPER_API_KEY")])
+        offer("linkup", "Linkup", "https://app.linkup.so/organization/billing", [key("LINKUP_API_KEY")])
+        offer("lumo", "Proton Lumo", "https://lumo.proton.me/docs/api#api-usage", [typed("UID", "Session UID", "After AUTH- in the cookie's name"), typed("TOKEN", "Session token", "The value of that cookie")])
+        offer("meshy", "Meshy", "https://www.meshy.ai/developers/keys", [key("MESHY_API_KEY")])
+        offer("mistral", "Mistral", "https://admin.mistral.ai/organization/usage", [key("MISTRAL_API_KEY")])
+        offer("moonshot", "Moonshot / Kimi", "https://platform.moonshot.ai/console/account", [
+            key("MOONSHOT_API_KEY").or_env("MOONSHOT_KEY")
+            choice_of("REGION", "Region", [way("International", "https://api.moonshot.ai"), way("China", "https://api.moonshot.cn")])
+        ])
+        offer("morse", "Morse", "https://console.trymorse.ai/keys", [key("MORSE_API_KEY")])
+        offer("munito", "Munito", "https://console.munito.ai/keys", [key("MUNITO_API_KEY").called("Admin API key").or_env("MUNITO_ADMIN_KEY")])
+        offer("neuralwatt", "Neuralwatt", "https://portal.neuralwatt.com/dashboard", [key("NEURALWATT_API_KEY")])
+        offer("openai", "OpenAI API", "https://platform.openai.com/settings/organization/admin-keys", [key("OPENAI_API_KEY").called("Admin API key").like("sk-admin-…").or_env("OPENAI_ADMIN_KEY")])
+        offer("openrouter", "OpenRouter", "https://openrouter.ai/activity", [key("OPENROUTER_API_KEY")])
+        offer("parallel", "Parallel", "https://platform.parallel.ai", [cookies("platform.parallel.ai")])
+        offer("poe", "Poe", "https://poe.com/api/keys", [key("POE_API_KEY")])
+        offer("replicate", "Replicate", "https://replicate.com/account/billing", [cookies("replicate.com")])
+        offer("sailresearch", "Sail Research", "https://app.sailresearch.com", [key("SAIL_API_KEY")])
+        offer("sofya", "Sofya", "https://sofya.co/dashboard", [key("SOFYA_API_KEY")])
+        offer("soniox", "Soniox", "https://console.soniox.com", [key("SONIOX_ORG_API_KEY").called("Organization API key")])
+        offer("tavily", "Tavily", "https://app.tavily.com", [key("TAVILY_API_KEY").like("tvly-…")])
+        offer("tinyapi", "TinyApi", "https://tinyapi.rest/dashboard", [cookies("tinyapi.rest")])
+        offer("tripo", "Tripo", "https://developers.tripo3d.ai/en/keys", [key("TRIPO_API_KEY")])
+        offer("trustedrouter", "TrustedRouter", "https://trustedrouter.com/console/api-keys", [key("TRUSTEDROUTER_API_KEY")])
+        offer("typesafe", "TypeSafe", "https://console.typesafe.ai/usage", [cookies("console.typesafe.ai")])
+        offer("venice", "Venice", "https://venice.ai/settings/api", [key("VENICE_API_KEY").or_env("VENICE_KEY")])
+        offer("vercel", "Vercel AI Gateway", "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway", [key("AI_GATEWAY_API_KEY")])
+        offer("vercel-budget", "Vercel AI budget", "https://vercel.com/account/settings/tokens", [key("VERCEL_ACCESS_TOKEN").called("Access token"), typed("VERCEL_TEAM_ID", "Team ID", "team_…").or_env("VERCEL_TEAM_ID")])
+        offer("xai", "xAI", "https://console.x.ai", [key("XAI_MANAGEMENT_API_KEY").called("Management API key"), typed("XAI_TEAM_ID", "Team ID", "").or_env("XAI_TEAM_ID")])
+        offer("zenmux", "ZenMux", "https://zenmux.ai/platform/management", [key("ZENMUX_MANAGEMENT_API_KEY").called("Management key")])
+    ]
+}
+
+/// Those you type the address of.
+fn server_offers() -> Vec<Offer> {
+    [
+        offer("bifrost", "Bifrost", "", [address("BIFROST_BASE_URL"), key("BIFROST_API_KEY").called("Virtual key").like("sk-bf-…")])
+        offer("clawrouter", "ClawRouter", "https://clawrouter.openclaw.ai/dashboard/access", [key("CLAWROUTER_API_KEY"), address("CLAWROUTER_BASE_URL").like("If you run your own").or_none()])
+        offer("litellm", "LiteLLM", "", [address("LITELLM_BASE_URL"), key("LITELLM_API_KEY").like("sk-…")])
+        offer("llmman", "llmman", "https://github.com/llmmanorg/llmman", [address("LLMMAN_HOST").like("http://127.0.0.1:17434"), key("LLMMAN_API_KEY").or_none()])
+        offer("llmproxy", "LLM Proxy", "", [address("LLM_PROXY_BASE_URL"), key("LLM_PROXY_API_KEY")])
+        offer("sub2api", "sub2api", "", [address("SUB2API_BASE_URL"), key("SUB2API_API_KEY").called("Group API key")])
+    ]
+}
+
+fn address(name: str) -> Field { typed(name, "Server address", "https://…").or_env(name) }
+
+/// Asks one of them, and tells it in the words of `Reading.written`.
+fn ask_tool(id: str, t: Talk) -> str needs { mac.Web } {
+    try { read_tool(id, t)?.written() } catch { Refusal { trouble, retry, words } => Refusal { trouble, retry, words }.written() }
+}
+
+fn read_tool(id: str, t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    match id {
+        "abacus" => ask_abacus(t)?
+        "abliteration" => ask_abliteration(t)?
+        "aerostack" => ask_aerostack(t)?
+        "aiand" => ask_aiand(t)?
+        "aixy" => ask_aixy(t)?
+        "alibaba" => ask_alibaba(t)?
+        "amp" => ask_amp(t)?
+        "atlascloud" => ask_atlascloud(t)?
+        "augment" => ask_augment(t)?
+        "bifrost" => ask_bifrost(t)?
+        "chatbox" => ask_chatbox(t)?
+        "chutes" => ask_chutes(t)?
+        "clawrouter" => ask_clawrouter(t)?
+        "clinepass" => ask_clinepass(t)?
+        "commandcode" => ask_commandcode(t)?
+        "cosmic" => ask_cosmic(t)?
+        "deepgram" => ask_deepgram(t)?
+        "deepinfra" => ask_deepinfra(t)?
+        "deepseek" => ask_deepseek(t)?
+        "devin" => ask_devin(t)?
+        "devpass" => ask_devpass(t)?
+        "doubao" => ask_doubao(t)?
+        "elevenlabs" => ask_elevenlabs(t)?
+        "exa" => ask_exa(t)?
+        "factory" => ask_factory(t)?
+        "fal" => ask_fal(t)?
+        "fireworks" => ask_fireworks(t)?
+        "flora" => ask_flora(t)?
+        "futureagi" => ask_futureagi(t)?
+        "gemini" => ask_gemini(t)?
+        "gitkraken" => ask_gitkraken(t)?
+        "grok" => ask_grok(t)?
+        "helmcode" => ask_helmcode(t)?
+        "huggingface" => ask_huggingface(t)?
+        "hyper" => ask_hyper(t)?
+        "ibmbob" => ask_ibmbob(t)?
+        "kilo" => ask_kilo(t)?
+        "kimi" => ask_kimi(t)?
+        "linkup" => ask_linkup(t)?
+        "litellm" => ask_litellm(t)?
+        "llmman" => ask_llmman(t)?
+        "llmproxy" => ask_llmproxy(t)?
+        "lumo" => ask_lumo(t)?
+        "manus" => ask_manus(t)?
+        "meshy" => ask_meshy(t)?
+        "mimo" => ask_mimo(t)?
+        "minimax" => ask_minimax(t)?
+        "mistral" => ask_mistral(t)?
+        "moonshot" => ask_moonshot(t)?
+        "morse" => ask_morse(t)?
+        "munito" => ask_munito(t)?
+        "neuralwatt" => ask_neuralwatt(t)?
+        "ollama" => ask_ollama(t)?
+        "openai" => ask_openai(t)?
+        "openrouter" => ask_openrouter(t)?
+        "parallel" => ask_parallel(t)?
+        "perplexity" => ask_perplexity(t)?
+        "poe" => ask_poe(t)?
+        "qoder" => ask_qoder(t)?
+        "raycast" => ask_raycast(t)?
+        "replicate" => ask_replicate(t)?
+        "sailresearch" => ask_sailresearch(t)?
+        "sakana" => ask_sakana(t)?
+        "sofya" => ask_sofya(t)?
+        "soniox" => ask_soniox(t)?
+        "stepfun" => ask_stepfun(t)?
+        "sub2api" => ask_sub2api(t)?
+        "synthetic" => ask_synthetic(t)?
+        "t3chat" => ask_t3chat(t)?
+        "tavily" => ask_tavily(t)?
+        "tinyapi" => ask_tinyapi(t)?
+        "traecn" => ask_traecn(t)?
+        "tripo" => ask_tripo(t)?
+        "trustedrouter" => ask_trustedrouter(t)?
+        "typesafe" => ask_typesafe(t)?
+        "v0" => ask_v0(t)?
+        "venice" => ask_venice(t)?
+        "vercel" => ask_vercel(t)?
+        "vercel-budget" => ask_vercel_budget(t)?
+        "warp" => ask_warp(t)?
+        "xai" => ask_xai(t)?
+        "xkiro" => ask_xkiro(t)?
+        "zai" => ask_zai(t)?
+        "zed" => ask_zed(t)?
+        "zenmux" => ask_zenmux(t)?
+        _ => fail said("There is no tool of this name.")
+    }
+}

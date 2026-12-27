@@ -1,0 +1,114 @@
+/// Builds `out/Ichor.app`: `blood run pack.main` from the root of the repository.
+/// With `install`, also copies it to /Applications and links `ichor` into ~/.local/bin.
+/// With `zip`, also makes out/Ichor.zip and its checksum: what docs/install.sh downloads.
+namespace pack
+
+priv const APP: str = "out/Ichor.app"
+priv const BUNDLE_ID: str = "app.ichor.menubar"
+
+priv const PLIST: str = """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleName</key><string>Ichor</string>
+  <key>CFBundleDisplayName</key><string>Ichor</string>
+  <key>CFBundleExecutable</key><string>ichor</string>
+  <key>CFBundleIdentifier</key><string>BUNDLE_ID</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>fr</string></array>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>VERSION</string>
+  <key>CFBundleVersion</key><string>VERSION</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+"""
+
+struct Failed { step: str }
+
+priv fn step(program: str, args: Vec<str>) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let cmd: std.sys.Command = std.sys.command(program)
+    cmd.args = args.clone()
+    let out: std.sys.Output = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => fail Failed { step: "could not start $program" }
+    }
+    if out.status is .Code(0) { return }
+    std.sys.Stdio.eprintln(out.stderr.trim())
+    std.sys.Stdio.eprintln(out.stdout.trim())
+    fail Failed { step: "$program failed" }
+}
+
+/// The version is written once, in app/main.blood.
+priv fn version_of() -> str needs { std.sys.Fs } fails { Failed } {
+    let mark: str = "VERSION: str = \""
+    let source = std.sys.Fs.read_text("app/main.blood") ?? ""
+    for l in source.lines() {
+        let parts: Vec<str> = l.split(mark)
+        if parts.len() == 2 { return parts[1].replace("\"", "") }
+    }
+    fail Failed { step: "there is no version in app/main.blood" }
+}
+
+priv fn icon(name: str, px: u64) needs { std.sys.Process, std.sys.Stdio } fails { Failed } {
+    let n: str = std.text.show(px)
+    step("/usr/bin/sips", ["-z", n.clone(), n, "out/icon.png", "--out", "out/AppIcon.iconset/$name"])?
+}
+
+priv fn build(install: bool, zip: bool) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { Failed, std.sys.IoError } {
+    let home: str = std.sys.Env.var_non_empty("HOME") ?? ""
+    let version: str = version_of()?
+    step("/bin/rm", ["-rf", APP, "out/AppIcon.iconset"])?
+    step("/bin/mkdir", ["-p", "$APP/Contents/MacOS", "$APP/Contents/Resources", "out/AppIcon.iconset"])?
+    step("$home/.blood/bin/blood", ["build", "app", "--opt", "3", "--lto", "full", "-o", "$APP/Contents/MacOS/ichor"])?
+    step("/usr/bin/sips", ["-s", "format", "png", "brand/icon.svg", "--out", "out/icon.png"])?
+    let sizes: [u64; 5] = [16, 32, 128, 256, 512]
+    for size in sizes {
+        icon("icon_${size}x$size.png", size)?
+        icon("icon_${size}x$size@2x.png", size * 2)?
+    }
+    step("/usr/bin/iconutil", ["-c", "icns", "out/AppIcon.iconset", "-o", "$APP/Contents/Resources/AppIcon.icns"])?
+    std.sys.write_text("$APP/Contents/Info.plist", PLIST.trim().replace("BUNDLE_ID", BUNDLE_ID).replace("VERSION", version))?
+    step("/bin/cp", ["LICENSE", "$APP/Contents/Resources/"])?
+    step("/usr/bin/rsync", ["-a", "--exclude", "make.py", "fonts/", "$APP/Contents/Resources/fonts/"])?
+    // Signed for this Mac only: it is not known to Apple.
+    step("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", BUNDLE_ID, APP])?
+    step("/usr/bin/codesign", ["--verify", "--strict", APP])?
+    std.sys.Stdio.eprintln("built $APP $version")
+    if zip {
+        step("/bin/rm", ["-f", "out/Ichor.zip", "out/Ichor.zip.sha256"])?
+        step("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--keepParent", APP, "out/Ichor.zip"])?
+        step("/bin/sh", ["-c", "cd out && /usr/bin/shasum -a 256 Ichor.zip > Ichor.zip.sha256"])?
+        std.sys.Stdio.eprintln("made out/Ichor.zip and out/Ichor.zip.sha256")
+    }
+    if !install { return }
+    step("/bin/rm", ["-rf", "/Applications/Ichor.app"])?
+    step("/usr/bin/ditto", [APP, "/Applications/Ichor.app"])?
+    step("/bin/mkdir", ["-p", "$home/.local/bin"])?
+    step("/bin/ln", ["-sf", "/Applications/Ichor.app/Contents/MacOS/ichor", "$home/.local/bin/ichor"])?
+    std.sys.Stdio.eprintln("installed /Applications/Ichor.app and ~/.local/bin/ichor")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            build(std.os.args().contains("install"), std.os.args().contains("zip"))?
+            0u8
+        } catch {
+            Failed { step } => {
+                std.sys.Stdio.eprintln("pack: $step")
+                1u8
+            }
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("pack: could not write Info.plist")
+                1u8
+            }
+        }
+    }
+}

@@ -1,0 +1,78 @@
+/// The C side is `mac.m`, and `icon.m` for the vial of the menu bar. Everything here is called from the main thread.
+namespace mac
+
+/// What `next_event` hands out.
+pub const EV_NONE: u32 = 0
+/// The icon was clicked.
+pub const EV_ICON: u32 = 1
+/// A click landed outside the panel, in another app.
+pub const EV_OUTSIDE: u32 = 2
+/// Chosen in the menu of a right click.
+pub const EV_REFRESH: u32 = 3
+pub const EV_SETTINGS: u32 = 4
+pub const EV_QUIT: u32 = 5
+/// The Mac woke up.
+pub const EV_WOKE: u32 = 6
+/// An answer came back from the network.
+pub const EV_REPLY: u32 = 7
+/// Light or dark, reduced motion or a screen changed.
+pub const EV_LOOK: u32 = 8
+/// Ichor was opened while it was running already.
+pub const EV_OPEN: u32 = 9
+/// Another colour was chosen in the panel of `pick_colour`.
+pub const EV_COLOUR: u32 = 10
+
+pub extern service Sys {
+    fn start(tip: [u8], menu: [u8]) -> u32 = "ichor_start"
+    fn wait(ms: u64) = "ichor_wait"
+    fn next_event() -> u32 = "ichor_next_event"
+    /// The level of the vial of an icon, 0 to 1, below 0 when there is nothing to show, and what is written
+    /// in it. There are up to eight icons, and always the first.
+    fn icon(slot: u32, level: f32, text: [u8], tip: [u8]) = "ichor_icon"
+    /// The colours of the liquid of the icons, as 0xrrggbb: its top, its bottom and its surface. `kind` is 0
+    /// for the usual one, 1 when little is left, 2 when almost nothing is. `dark` is for a dark menu bar.
+    fn liquid(kind: u32, dark: u32, top: u32, deep: u32, line: u32) = "ichor_liquid"
+    /// Opens the panel of macOS to choose a colour.
+    fn pick_colour(now: u32) = "ichor_pick_colour"
+    fn picked_colour() -> u32 = "ichor_picked_colour"
+    /// How many icons to keep.
+    fn icons(count: u32) = "ichor_icons"
+    /// The icon that was clicked last.
+    fn clicked() -> u32 = "ichor_clicked"
+    fn highlight(on: u32) = "ichor_highlight"
+    /// Middle x and bottom y of the icon, then the visible frame of its screen.
+    fn place(mut out: [f32]) -> u32 = "ichor_place"
+    /// A menu under the mouse, one line each, "-" for a rule. Which one was chosen, or -1.
+    fn choose(lines: [u8], now: i32) -> i32 = "ichor_choose"
+    /// The keys that open the panel from anywhere, no keys when `mods` is 0. 0 when they are taken.
+    fn hot_key(code: u32, mods: u32) -> u32 = "ichor_hot_key"
+    fn open_page(url: [u8]) -> u32 = "ichor_open_page"
+    fn copy(text: [u8]) = "ichor_copy"
+    /// A question to the web. `headers` has one a line. 0 for an address we do not ask.
+    fn ask(method: [u8], url: [u8], headers: [u8], body: [u8]) -> u64 = "ichor_ask"
+    /// Starts a program, "" for Ichor itself, with one argument a line. Its answer comes like one of
+    /// the network, with 200 for its status when all went well.
+    fn run(program: [u8], args: [u8], input: [u8]) -> u64 = "ichor_run"
+    /// How long the answer is, or -1 while there is none.
+    fn reply_size(id: u64) -> i64 = "ichor_reply_size"
+    /// The headers of the answer, one a line with a small name, before `reply` takes it away.
+    fn reply_heads(id: u64, mut out: [u8]) -> i64 = "ichor_reply_heads"
+    /// `head` gets the HTTP status (0 for no network) and the seconds of Retry-After. Answers the
+    /// length of the body, or -1 while there is no answer yet.
+    fn reply(id: u64, mut head: [i64], mut body: [u8]) -> i64 = "ichor_reply"
+    /// One value of a table of VS Code's kind. -1 when it is not there.
+    fn sqlite_item(path: [u8], key: [u8], mut out: [u8]) -> i64 = "ichor_sqlite_item"
+    fn login_item(what: u32) -> i32 = "ichor_login_item"
+    fn speaks_french() -> u32 = "ichor_speaks_french"
+    fn reduce_motion() -> u32 = "ichor_reduce_motion"
+    fn dark() -> u32 = "ichor_dark"
+    fn low_power() -> u32 = "ichor_low_power"
+    /// Where the files that come with the app are. 0 outside of an app.
+    fn resources(mut out: [u8]) -> i64 = "ichor_resources"
+    /// Asks the one running to open its panel, if there is one.
+    fn already_running() -> u32 = "ichor_already_running"
+}
+
+pub const LOGIN_ASK: u32 = 0
+pub const LOGIN_ON: u32 = 1
+pub const LOGIN_OFF: u32 = 2

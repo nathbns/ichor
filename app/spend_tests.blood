@@ -1,0 +1,100 @@
+namespace ichor
+
+const LINES: str = """
+{"type":"user","message":{"content":"\"usage\":{ no"},"timestamp":"2026-12-26T10:00:00.000Z"}
+{"type":"assistant","requestId":"r1","cwd":"/work/atlas","timestamp":"2026-12-26T10:00:00.000Z","message":{"id":"m1","model":"claude-opus-4-5-20251101","usage":{"input_tokens":100,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
+{"type":"assistant","requestId":"r1","cwd":"/work/atlas","timestamp":"2026-12-26T10:00:01.000Z","message":{"id":"m1","model":"claude-opus-4-5-20251101","usage":{"input_tokens":1000000,"output_tokens":100000,"cache_read_input_tokens":1000000,"cache_creation_input_tokens":0}}}
+{"type":"assistant","requestId":"r2","cwd":"/work/notes","timestamp":"2026-12-26T11:00:00.000Z","message":{"id":"m2","model":"unheard-of","usage":{"input_tokens":7,"output_tokens":5}}}
+{"type":"assistant", broken "usage":{
+"""
+
+fn journal() -> Journal {
+    let j = Journal { who: .Claude, path: "/x.jsonl" }
+    j.feed(std.bytes.of_str(LINES))
+    j
+}
+
+test "a journal: an answer written twice counts once, as it was at the end" {
+    provide { std.sys.Host } {
+        let s = count([journal()], prices_from(PRICES))
+        let t = s.total(.Claude, 0, 99999)
+        // Opus 4.5: 5 dollars a million in, 25 out, 0.50 from the cache. One we have no price for costs nothing.
+        assert t.cost > 7.99 && t.cost < 8.01
+        assert t.tokens == 2100012
+        let models = s.shares(.Claude, 0, 99999, false)
+        assert models.len() == 2 && models[0].name == "Opus 4.5" && models[1].tokens == 12
+        assert s.shares(.Claude, 0, 99999, true)[0].name == "/work/atlas"
+        assert s.total(.Codex, 0, 99999).tokens == 0
+        // The same journal under two folders is counted once.
+        assert count([journal(), journal()], prices_from(PRICES)).total(.Claude, 0, 99999).tokens == 2100012
+    }
+}
+
+test "a journal read in two times says the same" {
+    let all = std.bytes.of_str(LINES)
+    let whole = journal()
+    for part in 1..20u64 {
+        let cut = all.len() * part / 20
+        let j = Journal { who: .Claude, path: "/x.jsonl" }
+        j.feed(all[0..cut])
+        j.feed(all)
+        assert j.done == whole.done && j.uses.len() == whole.uses.len()
+    }
+}
+
+test "the cache reads back, and a damaged one is refused" {
+    let b = journals_as_bytes([journal()])
+    let back = journals_from_bytes(b.view_of())?
+    assert back.len() == 1 && back[0].path == "/x.jsonl" && back[0].uses.len() == journal().uses.len() && back[0].names == journal().names
+    let n = b.len()
+    for cut in [0u64, 5, 20, 40, n - 1] { assert (try journals_from_bytes(b.view_of()[0..cut])).is_err() }
+    let other = b.view_of().to_vec()
+    other[3] = 88
+    assert (try journals_from_bytes(other)).is_err()
+}
+
+test "the table the panel reads" {
+    provide { std.sys.Host } {
+        let s = count([journal()], prices_from(PRICES))
+        let .Some(t) = Spend.parse(s.written()) else { assert false; return }
+        assert t.cells.len() == s.cells.len() && t.names == s.names
+        assert std.f64.abs(t.total(.Claude, 0, 99999).cost - s.total(.Claude, 0, 99999).cost) < 0.0001
+        assert Spend.parse("") is .None && Spend.parse("something else\n") is .None
+        let .Some(odd) = Spend.parse("ichor spend 1\nn\ta\nc\tclaude\t1\t9\t0\t1\t1\t1\n") else { assert false; return }
+        assert odd.cells.is_empty()
+        let days = s.days(.Claude, s.cells[0].day - 1, 3)
+        assert days.len() == 3 && days[0].tokens == 0 && days[1].tokens == 2100012 && days[2].cost == 0.0
+    }
+}
+
+test "amounts" {
+    assert money(12.4, true) == "12,40\u{a0}$$" && money(12.4, false) == "$$12.40" && money(6340.2, false) == "$$6,340" && money(0.0, false) == "$$0.00"
+    assert many(11000000000, true) == "11,0\u{a0}Md" && many(254000000, false) == "254M" && many(999, false) == "999" && many(13400, false) == "13.4K"
+}
+
+test "what you typed, where it may be already, and what is missing" {
+    provide { std.sys.Host } {
+        let o = offer("zai", "z.ai", "https://z.ai", [key("ICHOR_TEST_NOT_SET"), choice_of("REGION", "Region", [way("World", "w"), way("China", "c")]), typed("TEAM", "Team", "").or_none()])
+        let kept: Map<str, str> = Map.new()
+        assert o.settings(kept) is .None
+        kept.insert("zai.ICHOR_TEST_NOT_SET", "secret")
+        let .Some(s) = o.settings(kept) else { assert false; return }
+        assert s.len() == 2 && s.lookup("ICHOR_TEST_NOT_SET") is .Some("secret") && s.lookup("REGION") is .Some("w")
+        kept.insert("zai.REGION", "c")
+        assert o.settings(kept) is .Some(c) && c.lookup("REGION") is .Some("c")
+    }
+}
+
+const CODEX_LINES: str = """
+{"timestamp":"2026-12-26T10:00:00.000Z","type":"turn_context","payload":{"model":"gpt-5.1-codex","cwd":"/work/atlas"}}
+{"timestamp":"2026-12-26T10:00:05.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1100},"last_token_usage":{"input_tokens":1000,"cached_input_tokens":600,"output_tokens":100}}}}
+{"timestamp":"2026-12-26T10:00:06.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1100},"last_token_usage":{"input_tokens":1000,"cached_input_tokens":600,"output_tokens":100}}}}
+{"timestamp":"2026-12-26T10:00:07.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}
+"""
+
+test "a journal of Codex: the same count told twice is one, and the cache is a part of the input" {
+    let j = Journal { who: .Codex, path: "/y.jsonl" }
+    j.feed(std.bytes.of_str(CODEX_LINES))
+    assert j.uses.len() == 1 && j.uses[0].input == 400 && j.uses[0].read == 600 && j.uses[0].output == 100
+    assert j.names[j.uses[0].model.to_u64()] == "gpt-5.1-codex" && j.names[j.uses[0].place.to_u64()] == "/work/atlas"
+}

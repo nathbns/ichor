@@ -1,0 +1,87 @@
+/// How full each limit was, as time went by. One line in a file each time it changes.
+namespace ichor
+
+@derive(Copy)
+pub struct Level { at: i64, left: f64 }
+
+/// By tool and limit: "claude week".
+pub struct Levels { pub all: Map<str, Vec<Level>> = Map.new() }
+
+const LEVEL_DAYS: i64 = 35
+
+fn level_name(id: str, l: Limit) -> str { "$id ${l.key().replace(" ", "_")}" }
+
+fn levels_folder() -> str needs { std.sys.Env } {
+    "${std.sys.Env.var_non_empty("HOME") ?? ""}/Library/Application Support/Ichor"
+}
+
+pub fn Levels.parse(s: str, now: i64) -> Levels {
+    let out = Levels {}
+    for line in s.lines() {
+        let w = line.split(" ")
+        if w.len() != 4 { continue }
+        let at = (try std.num.parse_i64(w[0])).ok() ?? 0
+        let left = (try std.num.parse_f64(w[3])).ok() ?? -1.0
+        if at < now - LEVEL_DAYS * DAY || at > now + DAY || left < 0.0 || left > 100.0 { continue }
+        out.put("${w[1]} ${w[2]}", Level { at, left })
+    }
+    out
+}
+
+fn Levels.put(mut s: Levels, name: str, l: Level) {
+    let old = s.all.shift_remove(name) ?? []
+    old.push(l)
+    s.all.insert(name.clone(), old)
+}
+
+pub fn Levels.written(s: Levels) -> str {
+    let out: str = ""
+    for name in s.all.keys_view() {
+        if s.all.get_view(name) is .Some(list) { for i in 0..list.len() { out.push("${list[i].at} $name ${list[i].left}\n") } }
+    }
+    out
+}
+
+/// Takes in what a tool just answered, and gives the lines to add to the file.
+pub fn Levels.note(mut s: Levels, id: str, r: Reading, now: i64) -> str {
+    let out: str = ""
+    for l in r.limits {
+        let name = level_name(id, l)
+        let left = std.f64.floor(l.left(now) * 10.0 + 0.5) / 10.0
+        if s.all.get_view(name) is .Some(list) {
+            if list.len() > 0 && list[list.len() - 1].left == left && now - list[list.len() - 1].at < HOUR { continue }
+        }
+        s.put(name, Level { at: now, left })
+        out.push("$now $name $left\n")
+    }
+    out
+}
+
+/// What was seen of a limit since `from`.
+pub fn Levels.since(s: Levels, id: str, l: Limit, from: i64) -> Vec<Level> {
+    let out: Vec<Level> = []
+    if s.all.get_view(level_name(id, l)) is .Some(list) { for i in 0..list.len() { if list[i].at >= from { out.push(list[i]) } } }
+    out
+}
+
+pub fn load_levels(now: i64) -> Levels needs { std.sys.Env, std.sys.Fs } {
+    let at = "${levels_folder()}/levels"
+    let s = file(at)
+    let out = Levels.parse(s, now)
+    // Forget the old ones once in a while.
+    if s.len() > 1000000 { (try write_private(at, out.written())).ok() ?? () }
+    out
+}
+
+pub fn add_levels(lines: str) needs { std.sys.Env, std.sys.Fs } {
+    if lines.is_empty() { return }
+    let at = levels_folder()
+    // Without it there is no curve, and everything else works.
+    try {
+        std.sys.Fs.make_dir_all(at)?
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$at/levels"), .Append, 384)?
+        let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(lines))
+        std.sys.Fs.close(move fd)?
+        wrote?
+    } catch { std.sys.IoError { .. } => {} }
+}

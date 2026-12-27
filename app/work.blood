@@ -1,0 +1,230 @@
+/// Asking the tools, now and then, and warning when little is left.
+namespace ichor
+
+/// Between two questions to the same tool, in seconds, unless you chose otherwise.
+const EVERY: i64 = 300
+/// Opening the panel asks again when the numbers are older than this.
+const FRESH: i64 = 60
+
+bundle Ways = { std.sys.Fs, std.sys.Process, std.sys.Env, mac.Sys }
+
+pub fn clock() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000000 }
+
+/// How long to wait between two questions.
+pub fn State.pace(s: State) -> i64 {
+    if s.prefs.every == BY_HAND { return 100 * DAY }
+    if s.prefs.every != ADAPTIVE { return s.prefs.every }
+    // Often while you look at it, seldom when you have not for hours or are on the last of the battery.
+    let gone = s.now - s.opened_at
+    if s.low_power { 1800 } else if gone < 300 { 120 } else if gone < HOUR { 300 } else if gone < 4 * HOUR { 900 } else { 1800 }
+}
+
+fn get(url: str, heads: str) -> u64 needs { mac.Sys } { mac.Sys.ask(std.bytes.of_str("GET"), std.bytes.of_str(url), std.bytes.of_str(heads), []) }
+
+fn send(mut seat: Seat) needs { mac.Sys } {
+    if seat.who == .Added {
+        seat.asked = mac.Sys.run([], std.bytes.of_str("ask\n${seat.id}"), [])
+        return
+    }
+    seat.asked = get(seat.who.url(), seat.who.headers(seat.key))
+}
+
+/// Asks one tool, with a session read again only when the last one is over.
+fn ask(mut seat: Seat, now: i64, pace: i64) needs { Ways } {
+    if seat.asked != 0 { return }
+    seat.next = now + pace
+    if seat.who != .Added && !seat.key.is_good(now) {
+        // Asking for some can bring up a question from macOS: only once you said to follow them.
+        let forced = seat.follow == .On
+        seat.key = find_key(seat.who, forced)
+        seat.here = !seat.key.token.is_empty()
+        if !seat.here {
+            seat.trouble = .None
+            seat.reading = Reading {}
+            seat.read_at = 0
+            // And once is enough.
+            if forced { seat.next = now + DAY }
+            return
+        }
+        if !seat.key.is_good(now) {
+            seat.trouble = .SignedOut
+            seat.next = now + FRESH
+            return
+        }
+    }
+    send(mut seat)
+}
+
+/// When to ask again after an answer: sooner when a limit starts again before that.
+fn after(r: Reading, now: i64, pace: i64) -> i64 {
+    let at: i64 = now + pace
+    for l in r.limits { if l.resets > now && l.resets + 5 < at { at = l.resets + 5 } }
+    at
+}
+
+/// How long to leave alone a tool that said we ask too often.
+pub fn wait_for(retry: i64, misses: u64) -> i64 {
+    let mine: i64 = EVERY
+    for _ in 0..std.num.min<u64>(misses, 4) { mine *= 2 }
+    std.num.clamp<i64>(std.num.max<i64>(mine, retry), EVERY, 6 * HOUR)
+}
+
+fn Seat.busy(mut seat: Seat, retry: i64, now: i64) {
+    seat.trouble = .Busy
+    seat.next = now + wait_for(retry, seat.misses)
+    seat.misses += 1
+}
+
+fn Seat.learn(mut seat: Seat, move r: Reading, now: i64, pace: i64) {
+    seat.next = after(r, now, pace)
+    seat.reading = move r
+    seat.read_at = now
+    seat.trouble = .None
+    seat.misses = 0
+}
+
+/// What an answer changes.
+pub fn Seat.hear(mut seat: Seat, status: i64, retry: i64, body: str, now: i64, pace: i64) {
+    seat.asked = 0
+    if seat.who == .Added { seat.hear_added(status, body, now, pace); return }
+    if status != 429 { seat.misses = 0 }
+    if status == 200 {
+        try {
+            let r = read(seat.who, body, now)?
+            if r.plan.is_empty() || !seat.key.plan.is_empty() { r.plan = seat.key.plan.clone() }
+            seat.learn(move r, now, pace)
+        } catch { Strange {} => {
+            seat.trouble = .Strange
+            seat.next = now + EVERY
+        } }
+    } else if status == 0 {
+        seat.trouble = .Offline
+        seat.next = now + FRESH
+    } else if status == 401 || status == 403 {
+        seat.trouble = .SignedOut
+        seat.key = Key {}
+        seat.next = now + EVERY
+    } else if status == 429 { seat.busy(retry, now) } else {
+        seat.trouble = .Refused(status)
+        seat.next = now + EVERY
+    }
+}
+
+fn Seat.hear_added(mut seat: Seat, status: i64, body: str, now: i64, pace: i64) {
+    match heard(if status == 200 { body } else { "" }) {
+        .Fine(r) => seat.learn(r, now, pace)
+        .Bad { trouble, retry, words } => {
+            if trouble == .Busy { seat.busy(retry, now); return }
+            seat.trouble = trouble
+            seat.words = words
+            seat.next = now + (if trouble == .Offline { FRESH } else { EVERY })
+        }
+    }
+}
+
+struct Reply { status: i64, retry: i64, body: str }
+
+/// The answer to a question, once it is there.
+fn take_reply(id: u64) -> Option<Reply> needs { mac.Sys } {
+    if id == 0 { return .None }
+    let size = mac.Sys.reply_size(id)
+    if size < 0 { return .None }
+    let head: [i64; 2] = [0, 0]
+    let body: Vec<u8> = Vec.filled(std.num.max<i64>(size, 1).to_u64(), 0)
+    let n = mac.Sys.reply(id, mut head, mut body)
+    if n < 0 { return .None }
+    .Some(Reply { status: head[0], retry: head[1], body: std.text.from_utf8_lossy(body[0..n.to_u64()]) })
+}
+
+/// Takes in the answers that are there. True when there was one.
+pub fn collect(mut s: State) -> bool needs { Ways } {
+    let any = false
+    let pace = s.pace()
+    for i in 0..s.seats.len() {
+        if take_reply(s.seats[i].health_asked) is .Some(r) {
+            s.seats[i].health_asked = 0
+            if r.status == 200 { s.seats[i].incident = read_health(s.seats[i].who, r.body) }
+        }
+        let .Some(r) = take_reply(s.seats[i].asked) else { continue }
+        any = true
+        let old = s.seats[i].key.token.clone()
+        s.seats[i].hear(r.status, r.retry, r.body, s.now, pace)
+        if s.seats[i].trouble == .None { add_levels(s.levels.note(s.seats[i].id, s.seats[i].reading, s.now)) }
+        if r.status == 401 && s.seats[i].who != .Cursor && s.seats[i].who != .Added {
+            // The tool may have renewed its session since we read it.
+            let k = find_key(s.seats[i].who, false)
+            if k.is_good(s.now) && k.token != old {
+                s.seats[i].key = move k
+                send(mut s.seats[i])
+            }
+        }
+    }
+    if take_reply(s.spend_asked) is .Some(r) {
+        s.spend_asked = 0
+        if Spend.parse(r.body) is .Some(all) { s.spend = all }
+        any = true
+    }
+    any
+}
+
+@derive(Copy, Eq) pub enum Why { Due, Opened, Asked }
+
+/// Asks every tool whose turn it is.
+pub fn round(mut s: State, why: Why) needs { Ways } {
+    let pace = s.pace()
+    for i in 0..s.seats.len() {
+        if s.seats[i].follow == .Off { continue }
+        let old = s.now - s.seats[i].read_at
+        let due = s.now >= s.seats[i].next || (s.seats[i].trouble != .Busy && match why {
+            .Due => false
+            .Opened => s.prefs.every != BY_HAND && (s.seats[i].here || s.seats[i].who == .Added) && old > FRESH
+            .Asked => old > 5
+        })
+        if due { ask(mut s.seats[i], s.now, pace) }
+        let url = s.seats[i].who.health_url()
+        if s.prefs.health && s.seats[i].followed() && !url.is_empty() && s.seats[i].health_asked == 0 && s.now >= s.seats[i].health_next {
+            s.seats[i].health_next = s.now + std.num.max<i64>(pace, 600)
+            s.seats[i].health_asked = get(url, "Accept: application/json\nUser-Agent: Ichor/$VERSION")
+        }
+        if !s.prefs.health { s.seats[i].incident = "" }
+    }
+    // The journals are only read while someone is there to see them.
+    if s.prefs.costs && s.open && s.spend_asked == 0 && s.now - s.spend_at > FRESH {
+        s.spend_at = s.now
+        s.spend_asked = mac.Sys.run([], std.bytes.of_str("costs\n--table"), [])
+    }
+}
+
+/// Seconds until something is due.
+pub fn State.rest(s: State) -> i64 {
+    if s.tinted > 0 { return 1 }
+    let at: i64 = s.now + 1800
+    for seat in s.seats { if seat.follow != .Off && seat.asked == 0 { at = std.num.min<i64>(at, seat.next) } }
+    std.num.max<i64>(at - s.now, 1)
+}
+
+pub struct News { title: str, body: str, limit: str, left: f64, event: str }
+
+/// The next thing to warn about. Each limit is said once, then once more when it starts again.
+pub fn Seat.news(mut seat: Seat, now: i64, low: i64, fr: bool) -> Option<News> {
+    for l in seat.reading.limits {
+        let key = l.key()
+        let name = l.name(fr)
+        let left = l.left(now)
+        let told = seat.told.contains(key)
+        if !told && low > 0 && left <= low.to_f64() {
+            seat.told.push(key.clone())
+            let title = if left <= 0.0 { if fr { "${seat.name}\u{a0}: vide" } else { "${seat.name} is empty" } }
+                else if fr { "${seat.name}\u{a0}: plus que ${percent(left, fr)}" } else { "${seat.name}: ${percent(left, fr)} left" }
+            return .Some(News { title, body: "$name. ${l.back(now, fr)}", limit: key, left, event: "low" })
+        }
+        if told && left > 50.0 {
+            seat.told.retain { t => t != key }
+            return .Some(News {
+                title: if fr { "${seat.name} est reparti" } else { "${seat.name} is back" }
+                body: if fr { "$name\u{a0}: ${percent(left, fr)}" } else { "$name: ${percent(left, fr)}" }, limit: key, left, event: "back"
+            })
+        }
+    }
+    .None
+}

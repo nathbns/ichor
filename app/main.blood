@@ -1,0 +1,326 @@
+/// What is left of your AI plans, in the menu bar.
+namespace ichor
+
+/// The one place it is written; tools/pack.blood reads it here.
+pub const VERSION: str = "0.3.0"
+
+/// The panel's distance from the menu bar and from the sides of the screen.
+const AWAY: f32 = 6.0
+const CORNER: f32 = 16.0
+
+bundle Reach = { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio, mac.Sys }
+
+/// Gives the icon its liquids: yours, then the ones that warn.
+fn paint(tint: u32) needs { mac.Sys } {
+    let all: [u32; 3] = [tint, 0xff9230, 0xff4245]
+    for kind in 0..3u64 {
+        for dark in 0..2u32 {
+            let p = potion(all[kind], dark == 1)
+            mac.Sys.liquid(kind.to_u32(), dark, p[0], p[1], p[2])
+        }
+    }
+}
+
+/// One icon for the tool that matters, or one each.
+fn show_icons(s: State) needs { mac.Sys } {
+    let shown: Vec<u64> = []
+    if s.prefs.bar == "each" { for i in s.board() { if shown.len() < 8 && s.seats[i].reading.lowest(s.now) >= 0.0 { shown.push(i) } } }
+    else if s.on_icon() is .Some(i) { shown.push(i) }
+    mac.Sys.icons(shown.len().to_u32())
+    if shown.is_empty() { mac.Sys.icon(0, -1.0, [], std.bytes.of_str("Ichor")) }
+    for k in 0..shown.len() {
+        mac.Sys.icon(k.to_u32(), (s.seats[shown[k]].reading.lowest(s.now) / 100.0).to_f32(), std.bytes.of_str(s.beside(shown[k])), std.bytes.of_str(s.tip(shown[k])))
+    }
+}
+
+/// Puts the panel under the icon, or in the corner when the icon is out of sight.
+fn open_at(mut s: State, page: Page) needs { mac.Sys } {
+    let at: [f32; 6] = [0.0; 6]
+    if mac.Sys.place(mut at) == 0 { return }
+    let right = at[2] + at[4] - WIDE - AWAY
+    let seen = at[0] > at[2] && at[0] < at[2] + at[4]
+    s.x = if seen { std.num.clamp<f32>(at[0] - WIDE / 2.0, at[2] + AWAY, right) } else { right }
+    s.top = at[3] + at[5] - AWAY
+    s.room = at[5] - 2.0 * AWAY
+    s.page = page
+    if s.prefs.bar == "each" && page == .Board {
+        // Each icon opens its own tool.
+        let k = mac.Sys.clicked().to_u64()
+        let n: u64 = 0
+        for i in s.board() { if s.seats[i].reading.lowest(s.now) >= 0.0 { if n == k { s.shown = i }; n += 1 } }
+    }
+    s.open = true
+    s.risen = false
+    s.poured = s.frame
+    s.stirred = true
+    s.opened_at = s.now
+}
+
+fn look_around(mut s: State) needs { mac.Sys } {
+    s.dark = mac.Sys.dark() == 1
+    s.calm = mac.Sys.reduce_motion() == 1
+}
+
+fn minutes(d: std.time.DateTime) -> i64 { std.time.days_from_civil(d.date) * 1440 + d.time.hour.to_i64() * 60 + d.time.minute.to_i64() }
+
+/// The time it is here, for the days and the hours we write.
+fn look_at_clock(mut s: State) needs { std.sys.Clock } {
+    s.now = clock()
+    let t = std.time.Timestamp { ns: s.now * 1000000000 }
+    let here = std.time.local(t) catch { std.sys.IoError { .. } => std.time.utc(t) }
+    let there = std.time.utc(t)
+    s.zone = (minutes(here) - minutes(there)) * 60
+}
+
+fn warn(mut s: State) needs { ui.desktop.Host, std.sys.Stdio, mac.Sys } {
+    let i: u64 = 0
+    while i < s.seats.len() {
+        if !s.seats[i].followed() { i += 1; continue }
+        let .Some(n) = s.seats[i].news(s.now, s.prefs.low, s.fr) else { i += 1; continue }
+        if n.event == "back" && !s.prefs.back { continue }
+        let sent = try ui.desktop.notify(ui.desktop.Notification { title: n.title.clone(), body: n.body.clone() })
+        if sent.is_err() { std.sys.Stdio.eprintln("ichor: macOS would not show a notification") }
+        if !s.prefs.hook.is_empty() {
+            // Yours, with what happened as its arguments.
+            let _ = mac.Sys.run(std.bytes.of_str(s.prefs.hook), std.bytes.of_str("${n.event}\n${s.seats[i].id}\n${n.limit}\n${whole(n.left)}"), [])
+        }
+    }
+}
+
+/// What the menu bar and the network brought. False to quit.
+fn events(mut s: State) -> bool needs { Reach } {
+    loop {
+        let e = mac.Sys.next_event()
+        if e == mac.EV_NONE { return true }
+        if e == mac.EV_QUIT { return false }
+        s.stirred = true
+        look_at_clock(mut s)
+        if e == mac.EV_ICON {
+            if s.open { s.open = false } else { open_at(mut s, .Board) }
+        } else if e == mac.EV_OPEN { open_at(mut s, .Board) } else if e == mac.EV_SETTINGS { open_at(mut s, .Settings) }
+        else if e == mac.EV_OUTSIDE { s.open = false } else if e == mac.EV_REFRESH { round(mut s, .Asked) }
+        else if e == mac.EV_COLOUR { s.prefs.liquid = hex(mac.Sys.picked_colour()); s.tinted = s.now }
+        else if e == mac.EV_WOKE { round(mut s, .Opened) } else if e == mac.EV_LOOK { look_around(mut s) }
+        if s.open && (e == mac.EV_ICON || e == mac.EV_OPEN) { round(mut s, .Opened) }
+    }
+}
+
+const PACES: [i64; 7] = [ADAPTIVE, 60, 120, 300, 900, 1800, BY_HAND]
+const WARNINGS: [i64; 5] = [0, 5, 10, 20, 30]
+
+/// Shows a menu and answers which line was chosen.
+fn choose(lines: Vec<str>, now: i64) -> Option<u64> needs { mac.Sys } {
+    let n = mac.Sys.choose(std.bytes.of_str(std.text.join(lines, "\n")), now.to_i32())
+    if n < 0 { .None } else { .Some(n.to_u64()) }
+}
+
+fn answer(mut s: State, a: Ask) needs { Reach } {
+    let fr = s.fr
+    let lines: Vec<str> = []
+    let now: i64 = -1
+    match a {
+        .Bar => {
+            let keys: Vec<str> = ["lowest", "each", "-"]
+            lines = [pick(fr, "L’outil le plus bas", "The lowest tool"), pick(fr, "Une icône par outil", "One icon per tool"), "-"]
+            for i in s.board() { keys.push(s.seats[i].id.clone()); lines.push(s.seats[i].name.clone()) }
+            for i in 0..keys.len() { if keys[i] == s.prefs.bar { now = i.to_i64() } }
+            if choose(lines, now) is .Some(n) { s.prefs.bar = keys[n].clone() }
+        }
+        .Beside => {
+            let all: [Beside; 3] = [.Percent, .Time, .Nothing]
+            let was = s.prefs.beside
+            for i in 0..3u64 {
+                s.prefs.beside = all[i]
+                lines.push(s.word_of(a))
+                if all[i] == was { now = i.to_i64() }
+            }
+            s.prefs.beside = if choose(lines, now) is .Some(n) { all[n] } else { was }
+        }
+        .Tint => {
+            for t in TINTS { lines.push(pick(fr, t.fr, t.en)) }
+            for i in 0..TINTS.len() { if TINTS[i].key == s.prefs.liquid { now = i.to_i64() } }
+            for l in ["-", pick(fr, "Autre couleur…", "Another colour…")] { lines.push(l.clone()) }
+            if now < 0 { now = TINTS.len().to_i64() + 1 }
+            let .Some(n) = choose(lines, now) else { return }
+            if n < TINTS.len() { s.prefs.liquid = TINTS[n].key.clone() } else { mac.Sys.pick_colour(tint_of(s.prefs.liquid)); return }
+        }
+        .Every => {
+            for i in 0..PACES.len() { lines.push(every_word(PACES[i], fr)); if PACES[i] == s.prefs.every { now = i.to_i64() } }
+            if choose(lines, now) is .Some(n) {
+                s.prefs.every = PACES[n]
+                let next: i64 = s.now + s.pace()
+                for i in 0..s.seats.len() { if s.seats[i].trouble != .Busy { s.seats[i].next = next } }
+            }
+        }
+        .Low => {
+            let was = s.prefs.low
+            for i in 0..WARNINGS.len() { s.prefs.low = WARNINGS[i]; lines.push(s.word_of(a)); if WARNINGS[i] == was { now = i.to_i64() } }
+            s.prefs.low = if choose(lines, now) is .Some(n) { WARNINGS[n] } else { was }
+        }
+        .Keys => {
+            let was = s.prefs.keys
+            for i in 0..SHORTCUTS.len() { s.prefs.keys = i; lines.push(s.word_of(a)) }
+            s.prefs.keys = if choose(lines, was.to_i64()) is .Some(n) { n } else { was }
+            if !take_keys(s) { s.prefs.keys = was; let _ = take_keys(s) }
+        }
+        .Option(k) => {
+            let .Form(o) = s.page else { return }
+            let all = s.offers[o].fields[k].options
+            for c in all { lines.push(c.key.clone()) }
+            for i in 0..all.len() { if all[i].value == s.typed[k].value { now = i.to_i64() } }
+            if choose(lines, now) is .Some(n) { s.typed[k].value = all[n].value.clone() }
+            return
+        }
+        .Seat(i) => {
+            let offer = s.offer(s.seats[i].id)
+            let added = s.seats[i].who == .Added
+            lines = [pick(fr, "Suivre", "Follow"), pick(fr, "Ne pas suivre", "Do not follow"), if added { "-" } else { pick(fr, "Suivre une fois connecté", "Follow once signed in") }, "-", pick(fr, "Monter", "Move up"), pick(fr, "Descendre", "Move down")]
+            if added { for l in ["-", pick(fr, "Changer sa clé…", "Change its key…"), pick(fr, "Retirer", "Remove")] { lines.push(l.clone()) } }
+            let state: i64 = match s.seats[i].follow { .On => 0, .Off => 1, .Auto => 2 }
+            let .Some(n) = choose(lines, state) else { return }
+            if n < 3 { s.seats[i].follow = if n == 0 { .On } else if n == 1 { .Off } else { .Auto }; s.seats[i].next = 0 }
+            let front = s.seats[s.shown].id.clone()
+            if n == 4 && i > 0 || n == 5 && i + 1 < s.seats.len() {
+                let to = if n == 4 { i - 1 } else { i + 1 }
+                let one = s.seats[i].clone()
+                s.seats[i] = s.seats[to].clone()
+                s.seats[to] = move one
+            }
+            if n == 7 { if offer is .Some(k) { on_page(mut s, .Form(k)) } }
+            if n == 8 {
+                if offer is .Some(k) {
+                    let none: Vec<Setting> = []
+                    for f in s.offers[k].fields { none.push(Setting { key: f.key.clone(), value: "" }) }
+                    keep_keys(s.seats[i].id, none)
+                    s.kept = kept_names()
+                }
+                let _ = try s.seats.remove(i)
+            }
+            s.shown = s.seat(front) ?? 0
+            s.write_tools()
+        }
+    }
+    save_prefs(s.prefs)
+}
+
+/// The panel opens with these keys from anywhere. False when another app has them.
+fn take_keys(s: State) -> bool needs { mac.Sys } {
+    let k = SHORTCUTS[s.prefs.keys]
+    mac.Sys.hot_key(k.code, k.mods) == 1
+}
+
+/// Keeps what was typed in the form, and follows the tool.
+fn keep(mut s: State) needs { Reach } {
+    let .Form(k) = s.page else { return }
+    let id = s.offers[k].id.clone()
+    let typed: Vec<Setting> = []
+    // What was left empty stays as it is.
+    for t in s.typed { if !t.value.trim().is_empty() { typed.push(t.clone()) } }
+    if !typed.is_empty() { keep_keys(id, typed) }
+    s.kept = kept_names()
+    s.typed = []
+    if s.seat(id) is .None { s.seats.push(Seat { who: .Added, id: id.clone(), name: s.offers[k].name.clone(), follow: .On }) }
+    let i = s.seat(id) ?? 0
+    s.seats[i].follow = .On
+    s.seats[i].next = 0
+    s.seats[i].trouble = .None
+    s.shown = i
+    s.prefs.shown = id
+    s.page = .Board
+    s.write_tools()
+    save_prefs(s.prefs)
+}
+
+/// What was clicked in the panel. False to quit.
+fn chores(mut s: State) -> bool needs { Reach } {
+    let t = std.mem.replace(mut s.todo, Todo {})
+    if t.save { save_prefs(s.prefs) }
+    if t.login { s.login = mac.Sys.login_item(if s.login == 1 { mac.LOGIN_OFF } else { mac.LOGIN_ON }) }
+    if t.ask is .Some(a) { answer(mut s, a) }
+    if t.keep { keep(mut s) }
+    if !t.visit.is_empty() { let _ = mac.Sys.open_page(std.bytes.of_str(t.visit)); s.open = false }
+    if t.copy { mac.Sys.copy(std.bytes.of_str(s.spend.as_text(s.today(), s.fr))) }
+    if t.refresh { round(mut s, .Asked) }
+    !t.quit
+}
+
+fn menu_bar() -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host } {
+    if mac.Sys.already_running() == 1 { return 0 }
+    let s = State.new(mac.Sys.speaks_french() == 1)
+    let menu = pick(s.fr, "Actualiser\nRéglages…\nQuitter Ichor", "Refresh\nSettings…\nQuit Ichor")
+    if mac.Sys.start(std.bytes.of_str("Ichor"), std.bytes.of_str(menu)) == 0 {
+        std.sys.Stdio.eprintln("ichor: there is no menu bar to live in")
+        return 1
+    }
+    s.prefs = load_prefs()
+    s.offers = offers()
+    s.kept = kept_names()
+    s.sit()
+    s.login = mac.Sys.login_item(mac.LOGIN_ASK)
+    look_at_clock(mut s)
+    s.levels = load_levels(s.now)
+    let painted = s.prefs.liquid.clone()
+    paint(tint_of(painted))
+    let _ = take_keys(s)
+    look_around(mut s)
+    show_icons(s)
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+    let own = resources()
+    for (face, style) in FACES { r.font(face, face_file(if own.is_empty() { "./fonts" } else { "$own/fonts" }, style)) }
+    let was_open = false
+    let frame: u64 = 0
+    let glass: Option<bool> = .None
+    loop {
+        look_at_clock(mut s)
+        s.low_power = mac.Sys.low_power() == 1
+        let stay = events(mut s) && chores(mut s)
+        // A colour is saved once the mouse has settled on it.
+        if s.tinted > 0 && (!stay || s.now > s.tinted) { s.tinted = 0; save_prefs(s.prefs) }
+        if !stay { return 0 }
+        if s.prefs.liquid != painted { painted = s.prefs.liquid.clone(); paint(tint_of(painted)) }
+        round(mut s, .Due)
+        if collect(mut s) { warn(mut s); s.stirred = true }
+        show_icons(s)
+        if s.open != was_open {
+            was_open = s.open
+            mac.Sys.highlight(if s.open { 1 } else { 0 })
+        }
+        if !s.open && !r.is_open(ui.app.MAIN) {
+            glass = .None
+            mac.Sys.wait((s.rest() * 1000).to_u64())
+            continue
+        }
+        // The liquid has already been drawn where it is.
+        if s.stirred || s.frame == frame { r.invalidate(ui.app.MAIN) }
+        s.stirred = false
+        frame = s.frame
+        if !r.next(mut s, shell, draw, on) { return 0 }
+        // On the screen now: the vials can fill up.
+        if s.open && r.is_open(ui.app.MAIN) { s.risen = true }
+        if r.is_open(ui.app.MAIN) && !(glass is .Some(d) && d == s.dark) {
+            glass = .Some(s.dark)
+            let knobs = ui.GlassKnobs { appearance: if s.dark { .Dark } else { .Light }, ..ui.GlassKnobs.glass(.Regular, CORNER) }
+            let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_glass(knobs) }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, mac.Sys } {
+        let args = std.os.args()
+        // Many files to read: the only thing that needs more than one thread.
+        if args.len() == 2 && args[0] == "ask" { provide { mac.Web.Live } { return answer_of(args[1]) } }
+        if args.len() > 0 && args[0] == "costs" { provide { std.tasks.PoolTasks } { return costs(args) } }
+        if args.len() > 0 { return command(args) }
+        provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } { menu_bar() }
+    }
+}
+
+/// The folder of the files that come with the app, "" outside of an app.
+fn resources() -> str needs { mac.Sys } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let n = mac.Sys.resources(mut out)
+    if n <= 0 { "" } else { std.text.from_utf8_lossy(out[0..n.to_u64()]) }
+}

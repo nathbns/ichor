@@ -1,0 +1,16 @@
+/// What only a Mac can do for us: the menu bar, HTTPS, waking up, opening at login.
+Package {
+    name: "mac"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        symbols: ["ichor_*"]
+        macos: Link {
+            c_sources: ["mac.m", "icon.m"]
+            include_dirs: ["."]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            libs: ["sqlite3"]
+            frameworks: ["AppKit", "Carbon", "CoreText", "Foundation", "ServiceManagement"]
+        }
+    }
+}

@@ -1,0 +1,99 @@
+/// Pictures of every page with made-up numbers, drawn without a window: `blood run shots.main`
+/// from the root of the repository. They go to out/shots.
+namespace ichor
+
+fn State.fill(mut s: State, id: str, plan: str, limits: Vec<Limit>, notes: Vec<Note>) {
+    let .Some(i) = s.seat(id) else { return }
+    s.seats[i].here = true
+    s.seats[i].read_at = s.now - 130
+    s.seats[i].reading = Reading { plan: plan.clone(), limits: limits.clone(), notes: notes.clone() }
+}
+
+fn sample(fr: bool, dark: bool) -> State needs { std.sys.Fs } {
+    let s = State.new(fr)
+    // Sunday 27 December 2026, 11:00 in Paris.
+    s.now = 1798365600
+    s.zone = 3600
+    s.dark = dark
+    s.calm = true
+    s.risen = true
+    s.frame = 37
+    s.login = 1
+    s.prefs.keys = 1
+    s.offers = offers()
+    for id in ["claude", "codex", "copilot", "zai", "openrouter"] { s.prefs.tools.push(Pick { id: id.clone(), follow: .Auto }) }
+    for i in 3..5u64 { s.prefs.tools[i].follow = .On }
+    s.sit()
+    let soon: i64 = s.now
+    s.fill("claude", "Max 5x", [
+        Limit { span: .Session, used: 38.0, resets: soon + 9240, long: 5 * HOUR }
+        Limit { span: .Week, used: 61.0, resets: soon + 3 * DAY + 3600, long: WEEK }
+    ], [])
+    s.fill("codex", "Plus", [Limit { span: .Session, used: 81.0, resets: soon + 7200, long: 5 * HOUR }, Limit { span: .Week, used: 40.0, resets: soon + 2 * DAY, long: WEEK }], [])
+    s.fill("copilot", "Pro", [Limit { span: .Month, used: 22.0, resets: soon + 4 * DAY + 13 * HOUR, long: 31 * DAY }], [])
+    s.fill("zai", "Pro", [
+        Limit { span: .Session, used: 95.0, resets: soon + 8640, long: 5 * HOUR, said: "95 / 100 prompts" }
+        Limit { span: .Week, used: 70.0, resets: soon + 2 * DAY, long: WEEK }
+        Limit { span: .Month, about: "MCP", used: 44.0, resets: soon + 12 * DAY, long: 30 * DAY }
+    ], [])
+    s.fill("openrouter", "", [], [Note { name: "Balance", value: "$60.00" }, Note { name: "Used", value: "$40.00" }, Note { name: "Total added", value: "$100.00" }, Note { name: "Today", value: "$1.27" }])
+    s.spend.names = ["claude-opus-5-6", "claude-haiku-5-5", "claude-sonnet-5-6", "/Users/me/atlas", "/Users/me/notes", "/Users/me/website"]
+    let x: u64 = 7
+    for d in 0..200u64 {
+        for m in 0..3u64 {
+            x = (x * 1103515245 + 12345) % 2147483648
+            let cost = (x % 1000).to_f64() / [22.0f64, 160.0, 70.0][m]
+            if x % 9 == 0 { continue }
+            s.spend.cells.push(Cell { who: .Claude, day: s.today() - d.to_i64(), model: m, place: 3 + (x / 1000) % 3, answers: 10, tokens: (cost * 900000.0).to_u64(), cost })
+        }
+    }
+    let week = s.seats[0].reading.limits[1]
+    let session = s.seats[0].reading.limits[0]
+    let left: f64 = 100.0
+    for h in 0..95i64 {
+        if h % 24 < 9 { left -= 0.05 } else { left -= 0.92 }
+        s.levels.put(level_name("claude", week), Level { at: week.resets - WEEK + h * HOUR, left: std.num.max<f64>(left, 39.0) })
+    }
+    for m in 0..14i64 { s.levels.put(level_name("claude", session), Level { at: session.resets - 5 * HOUR + m * 600, left: 100.0 - m.to_f64() * 2.7 }) }
+    s
+}
+
+fn shot(s: State, name: str) needs { ui.WindowHost, std.sys.Stdio } {
+    let h = s.height()
+    let theme: ui.tokens.Theme = if s.dark { .Dark } else { .Light }
+    let sh = ui.Window.open(WIDE, h, "Ichor", theme, ui.SurfaceMode.Headless {})
+    for (face, style) in FACES { let _ = sh.font(face, face_file("./fonts", style), 0) }
+    let w = ui.Scene.open<Msg>(1024, WIDE, h)
+    let kind = w.step_host_with(s, mut sh) { s, mut v => draw(ui.app.MAIN, s, mut v) }
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let ok = sh.screenshot("out/shots/$name.png")
+    std.sys.Stdio.eprintln(if ok { "$name" } else { "$name failed" })
+    w.close()
+    sh.close()
+}
+
+pub fn draw_all() -> u8 needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("out/shots") catch { std.sys.IoError { .. } => return 1 }
+    for dark in [true, false] {
+        let s = sample(!dark, dark)
+        let tail: str = if dark { "dark" } else { "light" }
+        shot(s, "board-$tail")
+        s.page = .Vial(1)
+        shot(s, "vial-$tail")
+        s.page = .Spend
+        shot(s, "spend-$tail")
+        s.page = .Settings
+        shot(s, "settings-$tail")
+        s.page = .Add
+        shot(s, "add-$tail")
+        on_page(mut s, .Form(s.offer("zai") ?? 0))
+        shot(s, "form-$tail")
+        s.page = .Board
+        s.shown = s.seat("zai") ?? 0
+        shot(s, "three-$tail")
+        s.shown = s.seat("openrouter") ?? 0
+        shot(s, "money-$tail")
+    }
+    0
+}
+

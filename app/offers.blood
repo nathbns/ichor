@@ -1,0 +1,136 @@
+/// The tools you can add, and what each needs from you. What you type is kept in ~/.config/ichor/keys, which only
+/// you can read, and goes to that one tool only. They are all listed in tools.blood.
+namespace ichor
+
+pub struct Field {
+    pub key: str
+    pub title: str
+    pub required: bool = true
+    /// Shown while it is empty.
+    pub hint: str = ""
+    /// Where it may be already: variables, or a value inside of a JSON file.
+    pub env: Vec<str> = []
+    pub file: str = ""
+    pub path: str = ""
+    /// When there is only a choice between a few: their names, then what each stands for.
+    pub options: Vec<Setting> = []
+}
+
+pub struct Setting { pub key: str, pub value: str }
+
+pub struct Offer {
+    pub id: str
+    pub name: str
+    /// Where its key is made.
+    pub page: str = ""
+    pub fields: Vec<Field> = []
+    /// What to know before adding it.
+    pub note: str = ""
+}
+
+// How the list is written.
+
+fn offer(id: str, name: str, page: str, move fields: Vec<Field>) -> Offer { Offer { id: id.clone(), name: name.clone(), page: page.clone(), fields } }
+
+/// A key, which may be in a variable of the same name already.
+fn key(name: str) -> Field { Field { key: name.clone(), title: "API key", env: [name.clone()] } }
+
+/// The cookies of a site, as your browser sends them.
+fn cookies(site: str) -> Field { Field { key: "COOKIE", title: "Cookie", hint: site.clone() } }
+
+fn typed(name: str, title: str, hint: str) -> Field { Field { key: name.clone(), title: title.clone(), hint: hint.clone() } }
+
+fn choice_of(name: str, title: str, move options: Vec<Setting>) -> Field { Field { key: name.clone(), title: title.clone(), required: false, options } }
+
+fn way(name: str, value: str) -> Setting { Setting { key: name.clone(), value: value.clone() } }
+
+fn Field.called(move f: Field, title: str) -> Field { f.title = title.clone(); f }
+fn Field.like(move f: Field, hint: str) -> Field { f.hint = hint.clone(); f }
+fn Field.or_none(move f: Field) -> Field { f.required = false; f }
+fn Field.or_env(move f: Field, name: str) -> Field { f.env.push(name.clone()); f }
+fn Field.or_file(move f: Field, file: str, path: str) -> Field { f.file = file.clone(); f.path = path.clone(); f }
+
+/// In the order of their names.
+pub fn offers() -> Vec<Offer> {
+    let out = all_offers()
+    out.sort_by { a, b => std.text.cmp(folded(a.name), folded(b.name)) }
+    out
+}
+
+/// Without its capitals, to sort and to search.
+pub fn folded(s: str) -> str { std.text.lower(s) }
+
+// --- What you typed -----------------------------------------------------------------------------
+
+/// The name of a value in the file: the tool, then the field.
+fn kept_name(id: str, key: str) -> str { "$id.$key" }
+
+pub fn load_keys() -> Map<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    for line in file("${prefs_folder()}/keys").lines() {
+        let at = (try line.find(" = ")).ok() ?? line.len()
+        if at < line.len() { out.insert(line[0..at].trim(), line[at + 3..line.len()].trim()) }
+    }
+    out
+}
+
+/// Which ones there are, for the panel, which has no use for what they are.
+pub fn kept_names() -> Set<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Set<str> = Set.new()
+    let all = load_keys()
+    for k in all.keys_view() { out.insert(k.clone()) }
+    out
+}
+
+/// Puts these values with the others, and forgets the ones that are empty.
+pub fn keep_keys(id: str, typed: Vec<Setting>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let all = load_keys()
+    for t in typed {
+        let value = t.value.trim().replace("\n", "").replace("\r", "")
+        if value.is_empty() { let _ = all.shift_remove(kept_name(id, t.key)) } else { all.insert(kept_name(id, t.key), value) }
+    }
+    let out: str = ""
+    for k in all.keys_view() { if all.lookup(k) is .Some(v) { out.push("$k = $v\n") } }
+    let at = prefs_folder()
+    try {
+        std.sys.Fs.make_dir_all(at)?
+        write_private("$at/keys", out)?
+    } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("ichor: could not write $at/keys") }
+}
+
+/// One value deep in a JSON file, such as "tokens.access".
+fn inside_file(path: str, name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if path.is_empty() { return "" }
+    let v = parse(file(path.replace("~", std.sys.Env.var_non_empty("HOME") ?? "")))
+    let here = text(v, name)
+    // Some keep one for each account, a level down.
+    if here.is_empty() { if holder(v, name) is .Some(o) { return text(o, name) } }
+    here
+}
+
+/// What it needs from you, or `.None` when something is missing.
+pub fn Offer.settings(o: Offer, kept: Map<str, str>) -> Option<Map<str, str>> needs { std.sys.Env, std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    for f in o.fields {
+        let value = kept.lookup(kept_name(o.id, f.key)) ?? ""
+        for name in f.env { if value.is_empty() { value = std.sys.Env.var_non_empty(name) ?? "" } }
+        if value.is_empty() { value = inside_file(f.file, f.path) }
+        if value.is_empty() && !f.options.is_empty() { value = f.options[0].value.clone() }
+        // A line break would let a broken file write headers of its own.
+        value = flat(value)
+        if value.is_empty() && f.required { return .None }
+        if !value.is_empty() { out.insert(f.key.clone(), value) }
+    }
+    .Some(out)
+}
+
+/// `ichor ask NAME`: asks one tool and prints what it answers. Its own process, so that the panel never waits
+/// and nothing of your key stays behind.
+pub fn ask_added(id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock, mac.Web } {
+    for o in all_offers() {
+        if o.id != id { continue }
+        let .Some(given) = o.settings(load_keys()) else { return signed_out().written() }
+        return ask_tool(id, Talk { given, now: clock() })
+    }
+    said("There is no tool of this name.").written()
+}

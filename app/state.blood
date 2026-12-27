@@ -1,0 +1,322 @@
+/// Everything the panel and the icons are drawn from.
+namespace ichor
+
+/// Why there is nothing new from a tool.
+@derive(Copy, Eq)
+pub enum Trouble {
+    None
+    Offline
+    /// Its session ran out, or was refused.
+    SignedOut
+    /// Asked too often.
+    Busy
+    /// It answered with this status.
+    Refused(i64)
+    /// It answered something we cannot read.
+    Strange
+    /// It says why itself, in `Seat.words`.
+    Said
+}
+
+/// One tool, and what we last heard of it.
+pub struct Seat {
+    pub who: Who
+    /// Its name in our files, then on the screen.
+    pub id: str
+    pub name: str
+    pub follow: Follow = .Auto
+    /// Signed in on this Mac.
+    pub here: bool = false
+    pub key: Key = Key {}
+    /// The question under way, 0 for none.
+    pub asked: u64 = 0
+    pub reading: Reading = Reading {}
+    /// When it last answered, 0 for never.
+    pub read_at: i64 = 0
+    /// When to ask again.
+    pub next: i64 = 0
+    pub trouble: Trouble = .None
+    pub words: str = ""
+    pub misses: u64 = 0
+    /// The limits we warned about.
+    pub told: Vec<str> = []
+    /// Whether its service is down, asked apart.
+    pub health_asked: u64 = 0
+    pub health_next: i64 = 0
+    pub incident: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum Page {
+    Board
+    /// One limit of the tool shown.
+    Vial(u64)
+    Spend
+    Settings
+    Add
+    /// What to type for one of `State.offers`.
+    Form(u64)
+}
+
+/// A setting with more than two answers, asked with a menu of macOS.
+@derive(Copy, Eq)
+pub enum Ask { Bar, Beside, Tint, Every, Low, Keys, Seat(u64), Option(u64) }
+
+/// A setting that is on or off.
+@derive(Copy, Eq)
+pub enum Flip { Back, Costs, Health, Login }
+
+/// What a click asks of the main loop, which alone can reach outside.
+pub struct Todo {
+    pub refresh: bool = false
+    pub save: bool = false
+    pub login: bool = false
+    pub quit: bool = false
+    pub copy: bool = false
+    pub keep: bool = false
+    pub ask: Option<Ask> = .None
+    pub visit: str = ""
+}
+
+pub struct State {
+    pub fr: bool
+    pub dark: bool = true
+    /// Reduced motion.
+    pub calm: bool = false
+    /// Saving the battery.
+    pub low_power: bool = false
+    pub now: i64 = 0
+    /// Seconds from UTC to the time it is here.
+    pub zone: i64 = 0
+    pub prefs: Prefs = Prefs {}
+    pub seats: Vec<Seat> = []
+    pub offers: Vec<Offer> = []
+    /// The names of the values kept for them, never the values.
+    pub kept: Set<str> = Set.new()
+    pub levels: Levels = Levels {}
+    pub spend: Spend = Spend {}
+    pub spend_asked: u64 = 0
+    pub spend_at: i64 = 0
+    pub open: bool = false
+    /// When it opened last, for how often to ask.
+    pub opened_at: i64 = 0
+    /// The vials fill up once it is on the screen.
+    pub risen: bool = false
+    /// Counts the pictures of the liquid as it moves, and the one when it began to rise.
+    pub frame: u64 = 0
+    pub poured: u64 = 0
+    /// Something other than the liquid moved, so the whole panel is to be drawn again.
+    pub stirred: bool = false
+    pub page: Page = .Board
+    /// The tool shown, in `seats`.
+    pub shown: u64 = 0
+    /// How many days of spending, in `RANGES`.
+    pub range: u64 = 1
+    pub search: str = ""
+    pub typed: Vec<Setting> = []
+    /// The middle of the icon and the top of the panel, then how tall it may be.
+    pub x: f32 = 0.0
+    pub top: f32 = 0.0
+    pub room: f32 = 800.0
+    /// Below 0 when it cannot be opened at login, as outside of an application.
+    pub login: i32 = -1
+    /// When the liquid last changed colour while you were choosing one, 0 once that is saved.
+    pub tinted: i64 = 0
+    pub todo: Todo = Todo {}
+}
+
+pub const RANGES: [i64; 4] = [7, 30, 90, 365]
+
+@derive(Eq)
+pub enum Msg {
+    Close, Back, Go(Page), Refresh, Show(u64), Step(i64), Range(u64), Change(Flip), Menu(Ask), Follow(u64)
+    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Keep, Quit, Tick, Flow
+}
+
+pub fn State.new(fr: bool) -> State {
+    let s = State { fr }
+    for who in ALL { s.seats.push(Seat { who, id: who.key().clone(), name: who.name().clone() }) }
+    s
+}
+
+fn State.offer(s: State, id: str) -> Option<u64> {
+    for i in 0..s.offers.len() { if s.offers[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn State.seat(s: State, id: str) -> Option<u64> {
+    for i in 0..s.seats.len() { if s.seats[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Puts the tools in the order of the settings, with the ones that were added.
+pub fn State.sit(mut s: State) {
+    let old = std.mem.take(mut s.seats)
+    for t in s.prefs.tools {
+        let seat: Option<Seat> = .None
+        for o in old { if o.id == t.id { seat = .Some(o.clone()) } }
+        if seat is .None {
+            if s.offer(t.id) is .Some(at) { seat = .Some(Seat { who: .Added, id: t.id.clone(), name: s.offers[at].name.clone() }) }
+        }
+        if seat is .Some(one) {
+            let next = one.clone()
+            next.follow = t.follow
+            if s.seat(t.id) is .None { s.seats.push(move next) }
+        }
+    }
+    for o in old { if o.who != .Added && s.seat(o.id) is .None { s.seats.push(o.clone()) } }
+    s.shown = s.seat(s.prefs.shown) ?? 0
+}
+
+/// The settings follow what was changed in the panel.
+pub fn State.write_tools(mut s: State) {
+    s.prefs.tools = []
+    for seat in s.seats { s.prefs.tools.push(Pick { id: seat.id.clone(), follow: seat.follow }) }
+}
+
+pub fn Seat.followed(seat: Seat) -> bool { match seat.follow { .On => true, .Off => false, .Auto => seat.here } }
+
+/// The tools on the board, in `seats`.
+pub fn State.board(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.seats.len() { if s.seats[i].followed() { out.push(i) } }
+    out
+}
+
+/// The tool on the screen: the chosen one, or the first when it is gone.
+pub fn State.front(s: State) -> Option<u64> {
+    let all = s.board()
+    if all.is_empty() { return .None }
+    .Some(if all.contains(s.shown) { s.shown } else { all[0] })
+}
+
+/// Whether an answer is still on its way.
+pub fn State.waits(s: State) -> bool {
+    for seat in s.seats { if seat.asked != 0 { return true } }
+    false
+}
+
+/// The tool one icon speaks of: the chosen one, or the one with the least left.
+pub fn State.on_icon(s: State) -> Option<u64> {
+    if s.seat(s.prefs.bar) is .Some(i) { if s.seats[i].followed() { return .Some(i) } }
+    let best: Option<u64> = .None
+    let least: f64 = 101.0
+    for i in s.board() {
+        let left = s.seats[i].reading.lowest(s.now)
+        if s.seats[i].read_at > 0 && left >= 0.0 && left < least {
+            least = left
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+pub fn State.tip(s: State, i: u64) -> str {
+    let seat = s.seats[i]
+    let out = seat.name.clone()
+    for l in seat.reading.limits { out.push("\n${l.name(s.fr)}${pick(s.fr, "\u{a0}: ", ": ")}${percent(l.left(s.now), s.fr)}") }
+    if !seat.incident.is_empty() { out.push("\n${seat.incident}") }
+    out
+}
+
+/// What is written in the icon.
+pub fn State.beside(s: State, i: u64) -> str {
+    let r = s.seats[i].reading
+    let lowest = r.lowest(s.now)
+    if s.prefs.beside == .Nothing || lowest < 0.0 { return "" }
+    if s.prefs.beside == .Time {
+        for l in r.limits { if l.left(s.now) == lowest && l.resets > s.now { return briefly(l.resets - s.now, s.fr) } }
+    }
+    "${whole(lowest)}"
+}
+
+fn State.page_before(s: State) -> Page {
+    match s.page { .Add => .Settings, .Form(_) => .Add, .Board | .Vial(_) | .Spend | .Settings => .Board }
+}
+
+pub fn on_page(mut s: State, p: Page) {
+    s.page = p
+    if p == .Add { s.search = "" }
+    if p is .Form(i) {
+        s.typed = []
+        for f in s.offers[i].fields { s.typed.push(Setting { key: f.key.clone(), value: "" }) }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    if !(msg is .Flow) { s.stirred = true }
+    match move msg {
+        .Close => s.open = false
+        .Back => if s.page == .Board { s.open = false } else { s.page = s.page_before() }
+        .Go(p) => on_page(mut s, p)
+        .Refresh => s.todo.refresh = true
+        .Show(i) => {
+            if s.shown != i { s.poured = s.frame }
+            s.shown = i
+            s.page = .Board
+            s.prefs.shown = s.seats[i].id.clone()
+            s.todo.save = true
+        }
+        .Step(n) => {
+            let all = s.board()
+            if s.page == .Board && all.len() > 1 {
+                let at: i64 = 0
+                for k in 0..all.len() { if s.front() is .Some(f) { if all[k] == f { at = k.to_i64() } } }
+                let len = all.len().to_i64()
+                s.shown = all[((at + n + len) % len).to_u64()]
+                s.poured = s.frame
+                s.prefs.shown = s.seats[s.shown].id.clone()
+                s.todo.save = true
+            }
+        }
+        .Range(i) => s.range = i
+        .Change(f) => {
+            match f {
+                .Back => s.prefs.back = !s.prefs.back
+                .Costs => { s.prefs.costs = !s.prefs.costs; s.spend_at = 0 }
+                .Health => s.prefs.health = !s.prefs.health
+                .Login => s.todo.login = true
+            }
+            s.todo.save = true
+        }
+        .Menu(a) => s.todo.ask = .Some(a)
+        .Follow(i) => {
+            s.seats[i].follow = if s.seats[i].followed() { .Off } else { .On }
+            s.seats[i].next = 0
+            s.write_tools()
+            s.todo.save = true
+        }
+        .Visit(at) => s.todo.visit = at
+        .Copy => s.todo.copy = true
+        .Search(t) => s.search = t
+        .Type { at, text } => if at < s.typed.len() { s.typed[at].value = text }
+        .Keep => s.todo.keep = true
+        .Quit => s.todo.quit = true
+        .Tick => {}
+        .Flow => s.frame += 1
+    }
+}
+
+/// In place of the numbers, or above them when they are old.
+pub fn Seat.says(seat: Seat, now: i64, fr: bool) -> str {
+    let app = if seat.who == .Added { seat.name.clone() } else { seat.who.home() }
+    match seat.trouble {
+        .None => {
+            if seat.read_at > 0 { return "" }
+            if seat.here || seat.asked != 0 { return pick(fr, "Relevé en cours…", "Reading…") }
+            if fr { "Connecte-toi dans $app" } else { "Sign in to $app" }
+        }
+        .Offline => pick(fr, "Hors ligne", "Offline")
+        // A key is made by hand on the web: opening the tool does not renew it.
+        .SignedOut => if seat.who == .OpenCode { pick(fr, "Clé expirée, crée-en une sur opencode.ai", "Key expired, make one on opencode.ai") }
+            else if seat.who == .Added { pick(fr, "Clé absente ou refusée", "No key, or it was refused") }
+            else if fr { "Session expirée, ouvre $app" } else { "Session expired, open $app" }
+        .Busy => {
+            let t = lasting(seat.next - now, fr)
+            if fr { "Trop de demandes, nouvel essai dans $t" } else { "Asked too often, trying again in $t" }
+        }
+        .Refused(n) => if fr { "${seat.name} a répondu $n" } else { "${seat.name} answered $n" }
+        .Strange => pick(fr, "Réponse illisible", "Unreadable answer")
+        .Said => seat.words.clone()
+    }
+}

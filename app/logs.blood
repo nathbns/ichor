@@ -1,0 +1,319 @@
+/// The journals Claude Code and Codex keep on this Mac, read for the tokens they mention and nothing
+/// else. What was read is kept, so the next time only the new lines are.
+namespace ichor
+
+/// One answer of a model.
+@derive(Copy)
+pub struct Use {
+    /// The same wherever this answer was copied, so that it counts once.
+    pub id: u64
+    /// In seconds since 1970.
+    pub at: u32
+    /// The model and the folder, in `Journal.names`.
+    pub model: u16
+    pub place: u16
+    pub input: u32
+    pub output: u32
+    /// Read from the cache, then written to it for five minutes and for an hour.
+    pub read: u32
+    pub keep: u32
+    pub hold: u32
+}
+
+/// One file, and what it said.
+pub struct Journal {
+    pub who: Who
+    pub path: str
+    pub size: u64 = 0
+    pub changed: i64 = 0
+    /// How far it was read.
+    pub done: u64 = 0
+    /// Codex tells a running total: the last one.
+    pub total: u64 = 0
+    pub names: Vec<str> = []
+    pub uses: Vec<Use> = []
+}
+
+/// Older answers are of no use to any page.
+const KEEP_DAYS: i64 = 370
+const CACHE_MARK: str = "ichor journals 3\n"
+
+fn Journal.name(mut j: Journal, s: str) -> u16 {
+    for i in 0..j.names.len() { if j.names[i] == s { return i.to_u16() } }
+    if j.names.len() >= 65535 { return 0 }
+    j.names.push(s.clone())
+    (j.names.len() - 1).to_u16()
+}
+
+fn tokens(c: std.json.Cursor, key: str) -> u32 {
+    let n = try {
+        let .Some(f) = c.opt_field(key)? else { return 0 }
+        f.as_u64()?
+    } catch { std.json.Bad { .. } => return 0 }
+    std.num.min<u64>(n, 4000000000).to_u32()
+}
+
+fn seconds_of(s: str) -> i64 {
+    let t = std.time.parse_rfc3339(s) catch { std.Malformed { .. } => return 0 }
+    t.ns / 1000000000
+}
+
+/// The same answer is written once for each of its parts, with the count of tokens growing.
+fn Journal.add(mut j: Journal, u: Use) {
+    let n = j.uses.len()
+    let from = if n > 12 { n - 12 } else { 0 }
+    for i in from..n {
+        if j.uses[i].id == u.id { j.uses[i] = u; return }
+    }
+    j.uses.push(u)
+}
+
+fn claude_line(mut j: Journal, line: [u8]) fails { std.json.Bad } {
+    let c = std.json.Cursor.new(line)
+    if c.field("type")?.as_str()? != "assistant" { return }
+    let m = c.field("message")?
+    let model = m.field("model")?.as_str()?
+    // Claude Code writes its own notices as answers of this model.
+    if model == "<synthetic>" { return }
+    let u = m.field("usage")?
+    let at = seconds_of(c.field("timestamp")?.as_str()?)
+    if at <= 0 { return }
+    let keep = tokens(u, "cache_creation_input_tokens")
+    let hold: u32 = 0
+    if u.opt_field("cache_creation")? is .Some(w) {
+        hold = std.num.min<u32>(tokens(w, "ephemeral_1h_input_tokens"), keep)
+    }
+    let who = m.opt_str("id")? ?? ""
+    let asked = c.opt_str("requestId")? ?? ""
+    let id = std.hash.fnv1a_from(std.hash.fnv1a(std.bytes.of_str(who)), std.bytes.of_str(asked))
+    if who.is_empty() { id = std.hash.fnv1a(line) }
+    // The folder it was started in, even when it wandered off since.
+    let place = if j.uses.len() > 0 { j.uses[0].place } else { j.name(c.opt_str("cwd")? ?? "") }
+    let name = j.name(model)
+    j.add(Use {
+        id, at: at.to_u32(), model: name, place, input: tokens(u, "input_tokens"), output: tokens(u, "output_tokens")
+        read: tokens(u, "cache_read_input_tokens"), keep: keep - hold, hold
+    })
+}
+
+/// Codex names the model and the folder at the start of each turn, then counts after each answer.
+fn codex_line(mut j: Journal, mut model: u16, mut place: u16, line: [u8]) fails { std.json.Bad } {
+    let c = std.json.Cursor.new(line)
+    let p = c.field("payload")?
+    if c.field("type")?.as_str()? == "turn_context" {
+        model = j.name(p.opt_str("model")? ?? "")
+        place = j.name(p.opt_str("cwd")? ?? "")
+        return
+    }
+    let .Some(info) = p.opt_field("info")? else { return }
+    let .Some(last) = info.opt_field("last_token_usage")? else { return }
+    if info.opt_field("total_token_usage")? is .Some(all) {
+        let total = all.field("total_tokens")?.as_u64()?
+        // The same count can be told twice.
+        if total == j.total { return }
+        j.total = total
+    }
+    let when = c.field("timestamp")?.as_str()?
+    let at = seconds_of(when)
+    if at <= 0 { return }
+    let all = tokens(last, "input_tokens")
+    let read = std.num.min<u32>(tokens(last, "cached_input_tokens"), all)
+    // A session that was taken up again starts with a copy of the first one, times included.
+    let id = std.hash.fnv1a_from(std.hash.fnv1a(std.bytes.of_str(when)), std.bytes.of_str("$all $read ${j.total}"))
+    j.add(Use { id, at: at.to_u32(), model, place, input: all - read, output: tokens(last, "output_tokens"), read, keep: 0, hold: 0 })
+}
+
+/// Reads the whole lines of `d` from where it stopped.
+pub fn Journal.feed(mut j: Journal, d: [u8]) {
+    let end = d.len()
+    while end > j.done && d[end - 1] != '\n' { end -= 1 }
+    if end <= j.done { return }
+    let model: u16 = 0
+    let place: u16 = 0
+    if j.uses.len() > 0 {
+        model = j.uses[j.uses.len() - 1].model
+        place = j.uses[j.uses.len() - 1].place
+    }
+    let codex = j.who == .Codex
+    let mark = std.bytes.of_str("\"usage\":{")
+    let turn = std.bytes.of_str("\"turn_context\"")
+    let count = std.bytes.of_str("\"token_count\"")
+    let from = j.done
+    while from < end {
+        let start = from
+        let stop: u64 = 0
+        if codex {
+            stop = std.bytes.find_byte(d, from, end, '\n')
+            let head = std.num.min<u64>(from + 160, stop)
+            from = stop + 1
+            if std.bytes.find(d, start, head, turn) == head && std.bytes.find(d, start, head, count) == head { continue }
+        } else {
+            let hit = std.bytes.find(d, from, end, mark)
+            if hit >= end { break }
+            stop = std.bytes.find_byte(d, hit, end, '\n')
+            if std.bytes.rfind_byte(d[from..hit], '\n') is .Some(n) { start = from + n + 1 }
+            from = stop + 1
+        }
+        // A line we cannot read is one we do not count.
+        try {
+            if codex { codex_line(mut j, mut model, mut place, d[start..stop])? } else { claude_line(mut j, d[start..stop])? }
+        } catch { std.json.Bad { .. } => {} }
+    }
+    j.done = end
+}
+
+fn read_journal(j: Journal) -> Journal needs { std.sys.Fs } {
+    let out = j.clone()
+    try {
+        let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(j.path))?
+        out.feed(map.view_of())
+        let _ = try std.ReadMap.close(move map)
+    } catch { std.sys.IoError { .. } => {} }
+    out
+}
+
+/// Every journal under `folder`.
+fn find_journals(folder: str, who: Who, mut out: Vec<Journal>) needs { std.sys.Fs } {
+    let rest: Vec<str> = [folder.clone()]
+    while (try rest.pop()).ok() is .Some(dir) {
+        let all = (try std.sys.Fs.list(dir)).ok() ?? []
+        all.sort_by { a, b => std.text.cmp(a.name, b.name) }
+        for e in all {
+            let path = "$dir/${e.name}"
+            if e.kind == .Dir { rest.push(path) } else if e.kind == .File && e.name.ends_with(".jsonl") { out.push(Journal { who, path }) }
+        }
+    }
+}
+
+// --- What was read before ----------------------------------------------------------------------
+
+fn put_str(mut b: std.bytes.Bytes, s: str) {
+    b.push_u32_le(s.len().to_u32())
+    b.push_str(s)
+}
+
+pub fn journals_as_bytes(all: Vec<Journal>) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str(CACHE_MARK)
+    for j in all {
+        b.push_byte(if j.who == .Codex { 1 } else { 0 })
+        put_str(mut b, j.path)
+        b.push_u64_le(j.size)
+        b.push_u64_le(std.num.max<i64>(j.changed, 0).to_u64())
+        b.push_u64_le(j.done)
+        b.push_u64_le(j.total)
+        b.push_u32_le(j.names.len().to_u32())
+        for n in j.names { put_str(mut b, n) }
+        b.push_u32_le(j.uses.len().to_u32())
+        for u in j.uses {
+            b.push_u64_le(u.id)
+            b.push_u32_le(u.at)
+            b.push_u32_le(u.model.to_u32() | (u.place.to_u32() << 16))
+            for n in [u.input, u.output, u.read, u.keep, u.hold] { b.push_u32_le(n) }
+        }
+    }
+    b
+}
+
+const USE_SIZE: u64 = 36
+
+struct Broken {}
+
+fn take(d: [u8], mut at: u64, n: u64) -> u64 fails { Broken } {
+    if n > d.len() || at > d.len() - n { fail Broken {} }
+    let from = at
+    at += n
+    from
+}
+
+fn take_u32(d: [u8], mut at: u64) -> u32 fails { Broken } { std.bytes.load_u32_le(d, take(d, mut at, 4)?) }
+fn take_u64(d: [u8], mut at: u64) -> u64 fails { Broken } { std.bytes.load_u64_le(d, take(d, mut at, 8)?) }
+
+fn take_str(d: [u8], mut at: u64) -> str fails { Broken } {
+    let n = take_u32(d, mut at)?.to_u64()
+    let from = take(d, mut at, n)?
+    std.text.from_utf8_lossy(d[from..from + n])
+}
+
+/// Nothing at all when it was cut short or written by another version.
+pub fn journals_from_bytes(d: [u8]) -> Vec<Journal> fails { Broken } {
+    let out: Vec<Journal> = []
+    let at: u64 = 0
+    let mark = std.bytes.of_str(CACHE_MARK)
+    let from = take(d, mut at, mark.len())?
+    if d[from..at] != mark.view_of() { fail Broken {} }
+    while at < d.len() {
+        let who: Who = if d[take(d, mut at, 1)?] == 1 { .Codex } else { .Claude }
+        let j = Journal { who, path: take_str(d, mut at)? }
+        j.size = take_u64(d, mut at)?
+        j.changed = take_u64(d, mut at)?.to_i64()
+        j.done = take_u64(d, mut at)?
+        j.total = take_u64(d, mut at)?
+        for _ in 0..take_u32(d, mut at)? { j.names.push(take_str(d, mut at)?) }
+        let n = take_u32(d, mut at)?.to_u64()
+        let p = take(d, mut at, n * USE_SIZE)?
+        j.uses = Vec.with_capacity(n)
+        for i in 0..n {
+            let q = p + i * USE_SIZE
+            let both = std.bytes.load_u32_le(d, q + 12)
+            let u = Use {
+                id: std.bytes.load_u64_le(d, q), at: std.bytes.load_u32_le(d, q + 8), model: (both & 65535).to_u16(), place: (both >> 16).to_u16()
+                input: std.bytes.load_u32_le(d, q + 16), output: std.bytes.load_u32_le(d, q + 20), read: std.bytes.load_u32_le(d, q + 24)
+                keep: std.bytes.load_u32_le(d, q + 28), hold: std.bytes.load_u32_le(d, q + 32)
+            }
+            if u.model.to_u64() >= j.names.len() || u.place.to_u64() >= j.names.len() { fail Broken {} }
+            j.uses.push(u)
+        }
+        out.push(move j)
+    }
+    out
+}
+
+pub fn cache_folder() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if std.sys.Env.var_non_empty("XDG_CACHE_HOME") is .Some(x) { "$x/ichor" } else { "$home/Library/Caches/Ichor" }
+}
+
+fn write_cache(all: Vec<Journal>) needs { std.sys.Env, std.sys.Fs } {
+    let at = cache_folder()
+    try {
+        std.sys.Fs.make_dir_all(at)?
+        // Written aside, then put in place: another Ichor may be reading it.
+        std.sys.Fs.write("$at/journals.new", std.bytes.Bytes.into_vec(journals_as_bytes(all)))?
+        std.sys.Fs.rename("$at/journals.new", "$at/journals")?
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Everything the journals say, reading only what is new.
+pub fn read_journals(now: i64) -> Vec<Journal> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    let all: Vec<Journal> = []
+    find_journals("${folder("CLAUDE_CONFIG_DIR", ".claude")}/projects", .Claude, mut all)
+    find_journals("${folder("CODEX_HOME", ".codex")}/sessions", .Codex, mut all)
+    find_journals("${folder("CODEX_HOME", ".codex")}/archived_sessions", .Codex, mut all)
+    let known: Map<str, Journal> = Map.new()
+    let kept = (try std.sys.Fs.read("${cache_folder()}/journals")).ok() ?? []
+    for j in (try journals_from_bytes(kept)).ok() ?? [] { known.insert(j.path.clone(), j.clone()) }
+    let had = known.len()
+    let work: Vec<Journal> = []
+    let same: Vec<Journal> = []
+    for j in all {
+        let st = std.sys.Fs.stat(j.path) catch { std.sys.IoError { .. } => continue }
+        let changed: i64 = st.modified.ns
+        if changed / 1000000000 < now - KEEP_DAYS * DAY { continue }
+        let next = Journal { who: j.who, path: j.path.clone() }
+        if known.get_view(j.path) is .Some(old) {
+            if old.size == st.len && old.changed == changed { same.push(old.to_owned()); continue }
+            // Shorter than before: it was written anew.
+            if st.len >= old.done { next = old.to_owned() }
+        }
+        next.size = st.len
+        next.changed = changed
+        work.push(move next)
+    }
+    let fresh = std.tasks.par_map_dynamic(work, 1) { j => read_journal(j) }
+    let moved = fresh.len() > 0 || same.len() != had
+    for j in fresh { same.push(j.clone()) }
+    same.sort_by { a, b => std.text.cmp(a.path, b.path) }
+    if moved { write_cache(same) }
+    same
+}

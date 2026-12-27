@@ -1,0 +1,29 @@
+/// One question to the web at a time, for those who can wait for the answer.
+namespace mac
+
+pub struct Query { pub method: str = "GET", pub url: str, pub heads: str = "", pub body: str = "" }
+/// A status of 0 is no network. `heads` are its headers, one a line with a small name.
+pub struct Answer { pub status: i64, pub retry: i64 = 0, pub body: str = "", pub heads: str = "" }
+
+/// Tests give their own answers.
+pub service Web { fn ask(q: Query) -> Answer; }
+
+pub layer Web.Live: Web needs { Sys } {
+    fn ask(q: Query) -> Answer {
+        let id = Sys.ask(std.bytes.of_str(q.method), std.bytes.of_str(q.url), std.bytes.of_str(q.heads), std.bytes.of_str(q.body))
+        while id != 0 {
+            Sys.wait(1000)
+            while Sys.next_event() != EV_NONE {}
+            let size = Sys.reply_size(id)
+            if size < 0 { continue }
+            let heads: Vec<u8> = Vec.filled(32768, 0)
+            let told = Sys.reply_heads(id, mut heads)
+            let head: [i64; 2] = [0, 0]
+            let body: Vec<u8> = Vec.filled(std.num.max<i64>(size, 1).to_u64(), 0)
+            let n = Sys.reply(id, mut head, mut body)
+            if n < 0 { break }
+            return Answer { status: head[0], retry: head[1], body: std.text.from_utf8_lossy(body[0..n.to_u64()]), heads: std.text.from_utf8_lossy(heads[0..told.to_u64()]) }
+        }
+        Answer { status: 0 }
+    }
+}

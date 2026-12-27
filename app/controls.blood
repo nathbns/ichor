@@ -1,0 +1,120 @@
+/// What you click and what you read at a glance: buttons, switches, bars and small signs. These are drawn
+/// smooth. Characters are kept for the liquid.
+namespace ichor
+
+const ROUND: f32 = 8.0
+
+fn pen(width: f32, color: ui.Color) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND } }
+
+/// An arrow head in a box of 10 points. It points left, right or down.
+@derive(Copy, Eq)
+enum Way { Left, Right, Down }
+
+fn chevron(mut v: ui.View<Msg>, key: str, way: Way, color: ui.Color) {
+    let p: [f32; 6] = match way { .Left => [6.6, 1.6, 3.2, 5.0, 6.6, 8.4], .Right => [3.4, 1.6, 6.8, 5.0, 3.4, 8.4], .Down => [1.6, 3.4, 5.0, 6.8, 8.4, 3.4] }
+    v.canvas_static(key, ui.Size { w: 10.0, h: 10.0 }) { mut c =>
+        c.line(ui.canvas.Pt.new(p[0], p[1]), ui.canvas.Pt.new(p[2], p[3]), pen(1.5, color))
+        c.line(ui.canvas.Pt.new(p[2], p[3]), ui.canvas.Pt.new(p[4], p[5]), pen(1.5, color))
+    }
+}
+
+/// A round of colour, for a legend or a choice.
+fn dot(mut v: ui.View<Msg>, key: str, size: f32, color: ui.Color) {
+    v.rect(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: fill(mut v, color, size / 2.0) })
+}
+
+/// A button is a word on a soft ground. `label` is what a screen reader says.
+fn key_button(mut v: ui.View<Msg>, key: str, word: str, label: str, look: Look, move msg: Msg) { key_button_in(mut v, key, word, label, false, look, move msg) }
+
+/// `main` for the one that finishes what you are doing: it is full of liquid.
+fn key_button_in(mut v: ui.View<Msg>, key: str, word: str, label: str, main: bool, look: Look, move msg: Msg) {
+    let face: u8 = if main { STRONG } else { MEDIUM }
+    let wide = v.measure_text(word, ui.Font.sized(12.0, face)) + 18.0
+    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(26.0), style: fill(mut v, if main { look.main } else { look.glass }, ROUND) }) { mut v =>
+        let on = touch(mut v, label, ROUND, false, look, move msg)
+        v.row("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.text("word", word, ink(mut v, 12.0, face, if main { ui.Color.from_rgb(0xffffff, 1.0) } else if on { look.ink } else { look.soft }))
+        }
+    }
+}
+
+/// The way back, on the left of a title.
+fn back_button(mut v: ui.View<Msg>, s: State, look: Look) {
+    v.stack("back", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: fill(mut v, look.glass, ROUND) }) { mut v =>
+        let on = touch(mut v, pick(s.fr, "Retour", "Back"), ROUND, false, look, .Back)
+        v.row("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            chevron(mut v, "arrow", .Left, if on { look.ink } else { look.soft })
+        }
+    }
+}
+
+/// `t` goes from 0, off, to 1, on.
+fn knob(mut v: ui.View<Msg>, on: bool, look: Look) {
+    let t = std.num.clamp<f32>(v.spring("on", if on { 1.0 } else { 0.0 }, ui.motion.SNAP), 0.0, 1.0)
+    v.stack("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), style: fill(mut v, look.track, 10.0) }) { mut v =>
+        v.rect("full", ui.Box { w: .Fill, h: .Fill, style: fill(mut v, look.fill().with_alpha(t), 10.0) })
+        v.row("in", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 2.0 + 14.0 * t } }) { mut v =>
+            v.rect("knob", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: fill(mut v, ui.Color.from_rgb(0xffffff, 1.0), 8.0) })
+        }
+    }
+}
+
+/// How much of the most, from side to side of `wide`.
+fn bar(mut v: ui.View<Msg>, key: str, part: f64, wide: f32, look: Look) {
+    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(5.0), style: fill(mut v, look.track, 2.5) }) { mut v =>
+        v.decorative()
+        let st = v.style(ui.Style { radius: 2.5, bg: .Some(look.full.top), gradient: .Some(ui.Gradient { from: ui.Color.mix_srgb(look.full.deep, look.full.top, 0.45), to: ui.Color.mix_srgb(look.full.deep, look.full.top, 0.85), vertical: false }) })
+        v.rect("full", ui.Box { w: .Fixed(std.num.max<f32>(wide * part.to_f32(), 5.0)), h: .Fill, style: st })
+    }
+}
+
+/// A coin, for a tool that only tells of money.
+fn coin(mut v: ui.View<Msg>, look: Look) {
+    v.row("coin", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 11.0, border_w: 1.3, border: .Some(look.soft), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.decorative()
+        v.text("sign", "$$", ink(mut v, 12.0, STRONG, look.word()))
+    }
+}
+
+/// How much larger than in the menu bar.
+const TILE_VIAL: f32 = 1.3
+
+fn glass_at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * TILE_VIAL, y * TILE_VIAL) }
+
+/// The vial of the menu bar, for the tiles: the same outline, a little larger.
+fn small_vial(mut v: ui.View<Msg>, left: f64, look: Look) {
+    let l = look.liquid(left)
+    let k = TILE_VIAL
+    // The last drops still show.
+    let deep = if left <= 0.0 { 0.0 } else { std.num.max<f32>((left / 100.0).to_f32() * 13.0, 2.0) }
+    v.stack("small", ui.Box { w: .Fixed(17.0 * k), h: .Fixed(22.0 * k) }) { mut v =>
+        v.decorative()
+        if deep > 0.0 {
+            v.col("in", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 0.9 * k, right: 0.9 * k, bottom: 1.6 * k } }) { mut v =>
+                let r = std.num.min<f32>(2.6, deep) * k
+                // The shoulders lean in above 11.5.
+                let body = std.num.min<f32>(deep, 11.2) * k
+                if deep > 11.2 {
+                    v.row("shoulders", ui.Box { h: .Fixed((deep - 11.2) * k), justify: .Center }) { mut v => v.rect("light", ui.Box { w: .Fixed(12.0 * k), h: .Fill, style: v.style(ui.Style { radii: .Some(ui.CornerRadii.new(3.0, 3.0, 0.0, 0.0)), bg: .Some(l.top) }) }) }
+                }
+                v.rect("light", ui.Box { w: .Fill, h: .Fixed(body), style: v.style(ui.Style {
+                    radii: .Some(ui.CornerRadii.new(0.0, 0.0, r, r)), bg: .Some(l.top)
+                    gradient: .Some(ui.Gradient { from: l.top, to: ui.Color.mix_srgb(l.deep, l.top, 0.35), vertical: true })
+                }) })
+            }
+        }
+        v.canvas_static("glass", ui.Size { w: 17.0 * k, h: 22.0 * k }) { mut c =>
+            let st = pen(1.35, look.soft)
+            c.cubic_bezier(glass_at(5.5, 5.0), glass_at(5.5, 8.0), glass_at(0.7, 6.4), glass_at(0.7, 9.4), st)
+            c.line(glass_at(0.7, 9.4), glass_at(0.7, 17.5), st)
+            c.quad_bezier(glass_at(0.7, 17.5), glass_at(0.7, 20.5), glass_at(3.7, 20.5), st)
+            c.line(glass_at(3.7, 20.5), glass_at(13.3, 20.5), st)
+            c.quad_bezier(glass_at(13.3, 20.5), glass_at(16.3, 20.5), glass_at(16.3, 17.5), st)
+            c.line(glass_at(16.3, 17.5), glass_at(16.3, 9.4), st)
+            c.cubic_bezier(glass_at(16.3, 9.4), glass_at(16.3, 6.4), glass_at(11.5, 8.0), glass_at(11.5, 5.0), st)
+            c.line(glass_at(5.0, 2.7), glass_at(12.0, 2.7), pen(3.2, look.soft))
+        }
+    }
+}

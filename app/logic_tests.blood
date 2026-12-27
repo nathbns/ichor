@@ -1,0 +1,196 @@
+namespace ichor
+
+const NOW: i64 = 1798320000
+
+const CLAUDE: str = """
+{"five_hour":{"utilization":19.0,"resets_at":"2026-12-26T22:40:00+00:00"},"seven_day_opus":null,
+"limits":[
+{"kind":"session","group":"session","percent":19,"resets_at":"2026-12-26T22:40:00+00:00","scope":null,"percent_precise":18.4},
+{"kind":"weekly_all","group":"weekly","percent":7,"resets_at":"2027-01-02T11:00:00+00:00","scope":null},
+{"kind":"weekly_scoped","group":"weekly","percent":0,"resets_at":"2027-01-02T11:00:00+00:00","scope":{"model":{"id":null,"display_name":"Fable"},"surface":null},"percent_precise":0.0,"scope_key":"fable"},
+{"kind":"something_new","group":"weekly","percent":3,"resets_at":null,"scope":null}]}
+"""
+
+test "Claude: the list of limits, precise when it can be, unknown kinds left out" {
+    let r = read(.Claude, CLAUDE, NOW)?
+    assert r.limits.len() == 3
+    assert r.limits[0].span == .Session && r.limits[0].used == 18.4
+    assert r.limits[0].resets == 1798324800
+    assert r.limits[1].span == .Week && r.limits[1].used == 7.0 && r.limits[1].about == ""
+    assert r.limits[2].about == "Fable"
+}
+
+test "Claude: how it was told before the list" {
+    let r = read(.Claude, "{\"five_hour\":{\"utilization\":10,\"resets_at\":null},\"seven_day\":{\"utilization\":50.5,\"resets_at\":\"2027-01-02T11:00:00Z\"},\"seven_day_sonnet\":{\"utilization\":1}}", NOW)?
+    assert r.limits.len() == 3
+    assert r.limits[0].resets == 0
+    assert r.limits[1].used == 50.5
+    assert r.limits[2].about == "Sonnet"
+}
+
+test "Codex: a window is named after how long it lasts, not after its slot" {
+    let r = read(.Codex, "{\"plan_type\":\"plus\",\"rate_limit\":{\"primary_window\":{\"used_percent\":42,\"limit_window_seconds\":604800,\"reset_at\":1798400000},\"secondary_window\":null},\"additional_rate_limits\":[{\"limit_name\":\"Spark\",\"rate_limit\":{\"primary_window\":{\"used_percent\":5,\"limit_window_seconds\":18000,\"reset_after_seconds\":60}}}]}", NOW)?
+    assert r.plan == "Plus"
+    assert r.limits.len() == 2
+    assert r.limits[0].span == .Week && r.limits[0].resets == 1798400000
+    assert r.limits[1].span == .Session && r.limits[1].about == "Spark" && r.limits[1].resets == NOW + 60
+}
+
+test "Copilot: what has no ceiling is not a limit" {
+    let r = read(.Copilot, "{\"copilot_plan\":\"individual\",\"quota_reset_date\":\"2027-01-01\",\"quota_snapshots\":{\"chat\":{\"unlimited\":true,\"percent_remaining\":100.0,\"entitlement\":0},\"premium_interactions\":{\"unlimited\":false,\"percent_remaining\":62.5,\"entitlement\":200,\"remaining\":125}}}", NOW)?
+    assert r.plan == "Individual"
+    assert r.limits.len() == 1
+    assert r.limits[0].span == .Month && r.limits[0].used == 37.5
+    assert r.limits[0].resets == 1798761600 && r.limits[0].long == 31 * DAY
+}
+
+test "Copilot: the free plan" {
+    let r = read(.Copilot, "{\"copilot_plan\":\"free\",\"limited_user_reset_date\":\"2027-01-01\",\"limited_user_quotas\":{\"chat\":25,\"completions\":2000},\"monthly_quotas\":{\"chat\":50,\"completions\":2000}}", NOW)?
+    assert r.limits.len() == 2
+    assert r.limits[0].about == "Chat" && r.limits[0].used == 50.0
+    assert r.limits[1].used == 0.0
+}
+
+test "OpenCode Go: five hours that have not started have no end" {
+    let r = read(.OpenCode, "{\"usage\":{\"rolling\":{\"percent\":0,\"resetsAt\":\"2026-12-27T02:20:00Z\"},\"weekly\":{\"percent\":12,\"resetsAt\":\"2026-12-28T00:00:00Z\"},\"monthly\":{\"percent\":30,\"resetsAt\":\"2027-01-10T00:00:00Z\"}}}", NOW)?
+    assert r.limits.len() == 3
+    assert r.limits[0].resets == 0
+    assert r.limits[0].back(NOW, true) == "Pas encore entamée"
+    assert r.limits[2].span == .Month && r.limits[2].long == 30 * DAY
+}
+
+test "Cursor: a percentage, or money out of a ceiling" {
+    let a = read(.Cursor, "{\"billingCycleStart\":\"2026-12-01T00:00:00.000Z\",\"billingCycleEnd\":\"2027-01-01T00:00:00.000Z\",\"membershipType\":\"pro\",\"limitType\":\"user\",\"individualUsage\":{\"plan\":{\"enabled\":true,\"used\":500,\"limit\":2000,\"remaining\":1500}}}", NOW)?
+    assert a.plan == "Pro" && a.limits[0].used == 25.0 && a.limits[0].long == 31 * DAY
+    let b = read(.Cursor, "{\"individualUsage\":{\"plan\":{\"totalPercentUsed\":3.5,\"limit\":2000}}}", NOW)?
+    assert b.limits[0].used == 3.5 && b.limits[0].resets == 0
+}
+
+fn is_strange(who: Who, body: str) -> bool {
+    try { let _ = read(who, body, NOW)?
+        false } catch { Strange {} => true }
+}
+
+test "an answer we cannot read is said to be strange, not empty" {
+    for who in ALL {
+        assert is_strange(who, "")
+        assert is_strange(who, "{}")
+        assert is_strange(who, "[1,2]")
+        assert is_strange(who, "<html>")
+    }
+}
+
+test "pace" {
+    // Two hours in, three to go, 60 % gone: 40 % more takes 80 minutes.
+    let l = Limit { span: .Session, used: 60.0, resets: NOW + 3 * HOUR, long: 5 * HOUR }
+    assert l.even(NOW) == 60.0
+    assert l.dry_at(NOW) == NOW + 4800
+    assert l.warning(NOW, true) == "Vide dans 1\u{a0}h\u{a0}20"
+    assert Limit { span: .Session, used: 30.0, resets: NOW + 3 * HOUR, long: 5 * HOUR }.dry_at(NOW) == 0
+    // Ten minutes in: too early to say.
+    assert Limit { span: .Session, used: 20.0, resets: NOW + 17400, long: 5 * HOUR }.dry_at(NOW) == 0
+    // It started again since.
+    let past = Limit { span: .Session, used: 60.0, resets: NOW - 1, long: 5 * HOUR }
+    assert past.left(NOW) == 100.0 && past.even(NOW) < 0.0 && past.dry_at(NOW) == 0
+}
+
+test "numbers and times" {
+    assert percent(81.6, true) == "82\u{a0}%" && percent(81.6, false) == "82%"
+    assert percent(0.2, false) == "1%" && percent(99.8, false) == "99%"
+    assert percent(0.0, false) == "0%" && percent(100.0, false) == "100%"
+    assert lasting(8040, true) == "2\u{a0}h\u{a0}14" && lasting(8040, false) == "2h 14m"
+    assert lasting(3660, true) == "1\u{a0}h\u{a0}01" && lasting(30, false) == "1m"
+    assert lasting(3 * DAY + 4 * HOUR, true) == "3\u{a0}j 4\u{a0}h" && lasting(2 * DAY, false) == "2d"
+}
+
+test "sessions" {
+    let c = claude_key("{\"claudeAiOauth\":{\"accessToken\":\"abc\",\"expiresAt\":1798320100000,\"subscriptionType\":\"team\",\"rateLimitTier\":\"default_claude_max_5x\"}}")
+    assert c.token == "abc" && c.plan == "Team 5x" && c.until == 1798320100
+    assert c.is_good(NOW) && !c.is_good(NOW + 90)
+    assert claude_plan("max", "default_claude_max_20x") == "Max 20x" && claude_plan("pro", "default_claude_ai") == "Pro"
+    assert copilot_key("{\"github.com:Iv1\":{\"user\":\"x\",\"oauth_token\":\"gho\"}}").token == "gho"
+    assert opencode_key("{\"openai\":{\"key\":\"no\"},\"opencode-go\":{\"type\":\"api\",\"key\":\"yes\"}}").token == "yes"
+    // {"sub":"auth0|user_1","exp":1798320100}
+    let k = cursor_key("e30.eyJzdWIiOiJhdXRoMHx1c2VyXzEiLCJleHAiOjE3OTgzMjAxMDB9.s\n")
+    assert k.account == "user_1" && k.until == 1798320100
+    assert cursor_key("locked up").token == "" && claude_key("").token == "" && codex_key("{}").token == ""
+}
+
+test "the icon: the short limit, then the tightest long one; one model does not count" {
+    let r = read(.Claude, CLAUDE, NOW)?
+    let (a, b) = r.tubes(NOW)
+    assert a > 81.5 && a < 81.7 && b == 93.0
+    assert r.lowest(NOW) == a
+    // Once the session starts again the week is the lower one.
+    assert r.lowest(1798324800) == 93.0
+    let one = Reading { limits: [Limit { span: .Month, used: 40.0, long: 30 * DAY }] }
+    let (c, d) = one.tubes(NOW)
+    assert c == -1.0 && d == 60.0 && one.lowest(NOW) == 60.0
+    assert Reading {}.lowest(NOW) == -1.0
+}
+
+test "settings: what is written reads back, and a broken line is skipped" {
+    let p = Prefs {}
+    p.bar = "each"
+    p.beside = .Time
+    p.liquid = "#9a5bf5"
+    p.every = BY_HAND
+    p.low = 0
+    p.back = false
+    p.keys = 2
+    p.hook = "/bin/echo"
+    p.tools = [Pick { id: "zai", follow: .On }, Pick { id: "claude", follow: .Off }]
+    let q = Prefs.parse(p.written())
+    assert q.bar == "each" && q.beside == .Time && q.liquid == "#9a5bf5" && q.every == BY_HAND && q.low == 0 && !q.back && q.costs && q.keys == 2 && q.hook == "/bin/echo"
+    assert q.tools.len() == 2 && q.tools[0].id == "zai" && q.tools[0].follow == .On && q.tools[1].follow == .Off
+    let r = Prefs.parse("# hello\nevery = 3\nlow = 400\nshortcut = 99\nbeside\n  costs =  off \n[tools]\ncodex = maybe\n")
+    assert r.every == 300 && r.low == 10 && r.keys == 0 && !r.costs && r.bar == "lowest"
+    assert r.tools[0].follow == .Auto
+}
+
+test "a time short enough for the icon" {
+    assert briefly(3 * DAY + 5 * HOUR, true) == "3j" && briefly(DAY - 1, false) == "23h" && briefly(HOUR - 1, false) == "59m" && briefly(3, false) == "1m"
+}
+
+test "a day and an hour as you read them" {
+    // Sunday 27 December 2026, 10:00 UTC, in Paris.
+    let now: i64 = 1798365600
+    assert when(now + 3 * HOUR, now, HOUR, true) == "14:00"
+    assert when(now + 3 * DAY, now, HOUR, true) == "mer. 11:00" && when(now + 3 * DAY, now, HOUR, false) == "Wed 11:00"
+    assert when(now + 9 * DAY, now, HOUR, true) == "mar. 5\u{a0}janv."
+    assert day_name(0, false) == "Thu, Jan 1"
+}
+
+test "the verdict: empty first, then what will run out, then what comes next" {
+    let now: i64 = 1798365600
+    let r = Reading { limits: [Limit { span: .Session, used: 30.0, resets: now + HOUR, long: 5 * HOUR }, Limit { span: .Week, used: 10.0, resets: now + 2 * DAY, long: WEEK }] }
+    let (a, b, bad) = r.verdict(now, HOUR, false)
+    assert a == "It will last" && b == "Session: resets in 1h 0m, at 12:00" && !bad
+    r.limits[1].used = 90.0
+    let (c, _, d) = r.verdict(now, HOUR, false)
+    assert c == "At this pace, empty in 13h 20m" && d
+    r.limits[0].used = 100.0
+    let (e, f, _) = r.verdict(now, HOUR, true)
+    assert e == "Session\u{a0}: vide" && f == "Repart dans 1\u{a0}h\u{a0}00, à 12:00"
+}
+
+test "a colour by its name, or yours" {
+    assert tint_of("potion") == 0x4fd12b && tint_of("elixir") == 0x9a5bf5 && tint_of("#0A0b0C") == 0x0a0b0c
+    assert tint_of("") == TINTS[0].rgb && tint_of("#12345") == TINTS[0].rgb && tint_of("#12345g") == TINTS[0].rgb && tint_of("#1234é") == TINTS[0].rgb
+    assert hex(0x4fd12b) == "#4fd12b" && hex(5) == "#000005" && tint_of(hex(0xffffff)) == 0xffffff
+}
+
+test "any colour gives a liquid the number can be read on" {
+    for rgb in [0x4fd12bu32, 0xb6dc1c, 0x2ba8f0, 0x9a5bf5, 0xffffff, 0x000000, 0x0000ff, 0xffff00, 0x010000] {
+        for light in [0.115f64, 0.25, 0.33, 0.62, 0.82] { assert std.f64.abs(light_of(shade(rgb, light)) - light) < 0.01 }
+        // Letters are white on a dark menu bar, black on a light one.
+        assert 1.05 / (light_of(potion(rgb, true)[0]) + 0.05) > 2.7
+        assert (light_of(potion(rgb, false)[1]) + 0.05) / 0.05 > 5.0
+    }
+    // Blood is red, not pink.
+    let b = potion(tint_of("blood"), true)[0]
+    assert (b >> 16) == 255 && (b >> 8 & 255) < 100 && (b & 255) < 110
+    // Still green.
+    let p = potion(0x4fd12b, true)[0]
+    assert (p >> 8 & 255) > (p >> 16 & 255) + 60 && (p >> 8 & 255) > (p & 255) + 60
+}

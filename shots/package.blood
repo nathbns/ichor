@@ -1,0 +1,10 @@
+/// Draws every page into out/shots, without a window: `blood run shots.main`.
+Package {
+    name: "shots"
+    version: "0.1.0"
+    entry: "shots.main"
+    deps: [
+        Dep { name: "ichor", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

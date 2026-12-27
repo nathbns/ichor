@@ -1,0 +1,84 @@
+/// A limit of a plan: what is left of it, and whether it will last.
+namespace ichor
+
+pub const HOUR: i64 = 3600
+pub const DAY: i64 = 86400
+pub const WEEK: i64 = 604800
+
+@derive(Copy, Eq)
+pub enum Span { Session, Day, Week, Month, Other }
+
+pub struct Limit {
+    pub span: Span
+    /// What it covers when that is not the whole plan, such as one model. Its name, for `Other`.
+    pub about: str = ""
+    /// How much is gone, 0 to 100.
+    pub used: f64
+    /// When it starts again, in seconds since 1970. 0 when nobody says.
+    pub resets: i64 = 0
+    /// How long it lasts, in seconds. 0 when nobody says.
+    pub long: i64
+    /// The same in its own words, such as "250 / 1,000 credits".
+    pub said: str = ""
+}
+
+/// Something it tells that is not a limit: a balance, a count.
+pub struct Note { pub name: str, pub value: str }
+
+/// What a tool answered.
+pub struct Reading {
+    pub plan: str = ""
+    pub limits: Vec<Limit> = []
+    pub notes: Vec<Note> = []
+}
+
+/// Tells a limit apart from the others of the same tool, in the files we keep.
+pub fn Limit.key(l: Limit) -> str {
+    let s: str = match l.span { .Session => "session", .Day => "day", .Week => "week", .Month => "month", .Other => "other" }
+    if l.about.is_empty() { s.clone() } else { "$s:${l.about}" }
+}
+
+/// What is left, 0 to 100. A limit that started again since we last asked is full.
+pub fn Limit.left(l: Limit, now: i64) -> f64 {
+    if l.resets > 0 && now >= l.resets { return 100.0 }
+    std.num.clamp<f64>(100.0 - l.used, 0.0, 100.0)
+}
+
+/// What would be left at a steady pace, 0 to 100. Below 0 when we cannot tell.
+pub fn Limit.even(l: Limit, now: i64) -> f64 {
+    if l.resets <= now || l.long <= 0 || l.resets - now > l.long { return -1.0 }
+    (l.resets - now).to_f64() * 100.0 / l.long.to_f64()
+}
+
+/// When it runs out if you go on like this, or 0 when it lasts until it starts again.
+pub fn Limit.dry_at(l: Limit, now: i64) -> i64 {
+    let even = l.even(now)
+    if even < 0.0 || l.used >= 100.0 { return 0 }
+    let gone: i64 = l.long - (l.resets - now)
+    // The beginning of a limit says nothing about the rest of it.
+    if gone < l.long / 10 || l.used < 3.0 { return 0 }
+    let more = (100.0 - l.used) * gone.to_f64() / l.used
+    let at: i64 = now + more.to_i64()
+    // A guess this close to the end is not worth a warning.
+    if at < l.resets - l.long / 20 { at } else { 0 }
+}
+
+/// The short limit, then the tightest of the long ones, 0 to 100. -1 for none.
+fn Reading.tubes(r: Reading, now: i64) -> (f64, f64) {
+    let short: f64 = -1.0
+    let long: f64 = -1.0
+    let part: f64 = -1.0
+    for l in r.limits {
+        let left = l.left(now)
+        if !l.about.is_empty() {
+            if part < 0.0 || left < part { part = left }
+        } else if l.span == .Session { short = left } else if long < 0.0 || left < long { long = left }
+    }
+    if short < 0.0 && long < 0.0 { (-1.0, part) } else { (short, long) }
+}
+
+/// The lower of the two, which is the one that will stop you, and what the icon shows. -1 when there is none.
+pub fn Reading.lowest(r: Reading, now: i64) -> f64 {
+    let (a, b) = r.tubes(now)
+    if a < 0.0 { b } else if b < 0.0 { a } else { std.num.min<f64>(a, b) }
+}

@@ -1,0 +1,142 @@
+/// What a million tokens costs on the API: read, written, read from the cache, written to it. Then,
+/// for some, the size above which a question costs more, and what it costs. From models.dev.
+namespace ichor
+
+const PRICES: str = """
+claude-fable-5 10 50 1 12.5
+claude-fable-5-1 10 50 0.25 12.5
+claude-fable-5-2 8 40 0.2 10
+claude-haiku-4-5 1 5 0.1 1.25
+claude-haiku-4-5-20251001 1 5 0.1 1.25
+claude-haiku-5-5 0.1 0.5 0.01 0.125 100000 0.5 2.5 0.05 0.625
+claude-mythos-5 10 50 1 12.5
+claude-mythos-5-1 10 50 0.25 12.5
+claude-mythos-5-2 8 40 0.2 10
+claude-opus-4 15 75 1.5 18.75
+claude-opus-4-1 15 75 1.5 18.75
+claude-opus-4-5 5 25 0.5 6.25
+claude-opus-4-5-20251101 5 25 0.5 6.25
+claude-opus-4-6 5 25 0.5 6.25
+claude-opus-4-7 5 25 0.5 6.25
+claude-opus-4-8 5 25 0.5 6.25
+claude-opus-5 5 25 0.5 6.25
+claude-opus-5-5 4 20 0.2 5
+claude-opus-5-6 4 20 0.2 5
+claude-sonnet-4 3 15 0.3 3.75 200000 6 22.5 0.6 7.5
+claude-sonnet-4-5 3 15 0.3 3.75 200000 6 22.5 0.6 7.5
+claude-sonnet-4-6 3 15 0.3 3.75
+claude-sonnet-5 2 10 0.2 2.5
+claude-sonnet-5-5 2 10 0.1 2.5
+claude-sonnet-5-6 2 10 0.1 2.5
+gpt-4.1 2 8 0.5 2
+gpt-4.1-mini 0.4 1.6 0.1 0.4
+gpt-4o 2.5 10 1.25 2.5
+gpt-4o-2024-08-06 2.5 10 1.25 2.5
+gpt-4o-2024-11-20 2.5 10 1.25 2.5
+gpt-4o-mini 0.15 0.6 0.075 0.15
+gpt-5 1.25 10 0.125 1.25
+gpt-5-codex 1.25 10 0.125 1.25
+gpt-5-mini 0.25 2 0.025 0.25
+gpt-5.1 1.25 10 0.125 1.25
+gpt-5.1-codex 1.25 10 0.125 1.25
+gpt-5.1-codex-max 1.25 10 0.125 1.25
+gpt-5.1-codex-mini 0.25 2 0.025 0.25
+gpt-5.2 1.75 14 0.175 1.75
+gpt-5.2-codex 1.75 14 0.175 1.75
+gpt-5.2-pro 21 168 21 21
+gpt-5.3-codex 1.75 14 0.175 1.75
+gpt-5.4 2.5 15 0.25 2.5 272000 5 22.5 0.5 5
+gpt-5.4-mini 0.75 4.5 0.075 0.75
+gpt-5.4-nano 0.2 1.25 0.02 0.2
+gpt-5.4-pro 30 180 30 30 272000 60 270 60 60
+gpt-5.5 5 30 0.5 5 272000 10 45 1 10
+gpt-5.5-pro 30 180 30 30 272000 60 270 60 60
+gpt-5.6 5 30 0.5 6.25 272000 10 45 1 12.5
+gpt-5.6-luna 0.2 1.2 0.02 0.25 272000 0.4 1.8 0.04 0.5
+gpt-5.6-sol 5 30 0.5 6.25 272000 10 45 1 12.5
+gpt-5.6-terra 2 12 0.2 2.5 272000 4 18 0.4 5
+gpt-6-astra 10 50 1 12.5 272000 20 75 2 25
+gpt-6-luna 0.1 0.5 0.01 0.125 272000 0.2 0.75 0.02 0.25
+gpt-6-sol 2 10 0.2 2.5 272000 4 15 0.4 5
+gpt-6.1-sol 2 10 0.1 2.5 272000 4 15 0.2 5
+gpt-6.1-terra 1 5 0.05 1.25 272000 2 7.5 0.1 2.5
+gpt-6.2-astra 8 40 0.4 10 272000 16 60 0.8 20
+gpt-6.2-sol 2 10 0.1 2.5 272000 4 15 0.2 5
+gpt-6.3-astra 8 40 0.4 10 272000 16 60 0.8 20
+"""
+
+@derive(Copy)
+pub struct Rate { input: f64, output: f64, read: f64, keep: f64 }
+
+@derive(Copy)
+pub struct Price {
+    usual: Rate
+    /// Above this many tokens in the question, 0 for never.
+    above: u64 = 0
+    then: Rate = Rate { input: 0.0, output: 0.0, read: 0.0, keep: 0.0 }
+}
+
+fn rate(w: Vec<str>, at: u64) -> Rate {
+    let n: [f64; 4] = [0.0; 4]
+    for i in 0..4u64 { n[i] = (try std.num.parse_f64(w[at + i])).ok() ?? 0.0 }
+    Rate { input: n[0], output: n[1], read: n[2], keep: n[3] }
+}
+
+pub fn prices_from(s: str) -> Map<str, Price> {
+    let out: Map<str, Price> = Map.new()
+    for line in s.lines() {
+        let w = line.trim().split(" ")
+        if w.len() != 5 && w.len() != 10 { continue }
+        let p = Price { usual: rate(w, 1) }
+        if w.len() == 10 {
+            p.above = (try std.num.parse_u64(w[5])).ok() ?? 0
+            p.then = rate(w, 6)
+        }
+        out.insert(w[0].clone(), p)
+    }
+    out
+}
+
+fn is_date(s: str) -> bool {
+    if s.len() != 8 { return false }
+    for i in 0..8u64 { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}
+
+/// "claude-opus-4-1-20250805" without its date, and without who sells it in front.
+pub fn plain_model(raw: str) -> str {
+    let s = raw.replace("[1m]", "")
+    let sold = s.split("/")
+    let parts = sold[sold.len() - 1].split("-")
+    if parts.len() > 2 && is_date(parts[parts.len() - 1]) { let _ = try parts.pop() }
+    std.text.join(parts, "-")
+}
+
+/// "Opus 5.6", "GPT-6.1 Sol".
+pub fn model_name(raw: str) -> str {
+    let parts = plain_model(raw).split("-")
+    let out: str = ""
+    for i in 0..parts.len() {
+        let p = parts[i]
+        if p.is_empty() || (i == 0 && p == "claude") { continue }
+        let digit = p.byte(0) >= '0' && p.byte(0) <= '9'
+        if i > 0 && digit && !out.is_empty() {
+            let last = out.byte(out.len() - 1)
+            out.push(if out == "GPT" { "-" } else if last >= '0' && last <= '9' { "." } else { " " })
+            out.push(p)
+            continue
+        }
+        if !out.is_empty() { out.push(" ") }
+        out.push(if p == "gpt" { "GPT" } else { title(p) })
+    }
+    out
+}
+
+/// In dollars.
+pub fn Price.of(p: Price, u: Use) -> f64 {
+    let asked = u.input.to_u64() + u.read.to_u64() + u.keep.to_u64() + u.hold.to_u64()
+    let r = if p.above > 0 && asked > p.above { p.then } else { p.usual }
+    // Kept for an hour, it costs twice the price of reading it.
+    (u.input.to_f64() * r.input + u.output.to_f64() * r.output + u.read.to_f64() * r.read
+        + u.keep.to_f64() * r.keep + u.hold.to_f64() * r.input * 2.0) / 1000000.0
+}

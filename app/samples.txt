@@ -1,0 +1,949 @@
+== abacus
+COOKIE = sid=c1
+? GET https://apps.abacus.ai/api/_getOrganizationComputePoints
+& Cookie: sid=c1
+{"success":true,"result":{"totalComputePoints":20000,"computePointsLeft":14500}}
+? POST https://apps.abacus.ai/api/_getBillingInfo
+& Cookie: sid=c1
+& {}
+{"success":true,"result":{"nextBillingDate":"2027-01-25T00:00:00Z","currentTier":"Pro"}}
+= plan Pro
+= Month 28% until 2027-01-25T00:00:00Z (5,500 / 20,000 credits)
+== abacus
+COOKIE = sid=c1
+? GET https://apps.abacus.ai/api/_getOrganizationComputePoints
+& Cookie: sid=c1
+{"success":false,"error":"Session expired, login again"}
+= bad signed_out
+== alibaba
+ALIBABA_CODING_PLAN_API_KEY = k1
+REGION = https://modelstudio.console.alibabacloud.com
+? POST https://modelstudio.console.alibabacloud.com/data/api.json?action=zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanInstanceInfoV2&product=broadscope-bailian&api=queryCodingPlanInstanceInfoV2&currentRegionId=ap-southeast-1
+& Authorization: Bearer k1
+& x-api-key: k1
+& {"queryCodingPlanInstanceInfoRequest":{"commodityCode":"sfm_codingplan_public_intl"}}
+{"status_code":0,"data":{"codingPlanInstanceInfos":[{"planName":"Coding Plan Pro","status":"VALID","codingPlanQuotaInfo":{"per5HourUsedQuota":1500,"per5HourTotalQuota":6000,"per5HourQuotaNextRefreshTime":1798401600000,"perWeekUsedQuota":18000,"perWeekTotalQuota":45000,"perWeekQuotaNextRefreshTime":1798761600000,"perBillMonthUsedQuota":9000,"perBillMonthTotalQuota":90000,"perBillMonthQuotaNextRefreshTime":1799971200000}}]}}
+= plan Coding Plan Pro
+= Session 25% until 2026-12-27T20:00:00Z (1,500 / 6,000 requests)
+= Week 40% until 2027-01-01T00:00:00Z (18,000 / 45,000 requests)
+= Month 10% until 2027-01-15T00:00:00Z (9,000 / 90,000 requests)
+== amp
+AMP_API_KEY = k1
+? POST https://ampcode.com/api/internal?userDisplayBalanceInfo
+& Authorization: Bearer k1
+& {"method":"userDisplayBalanceInfo","params":{}}
+{"ok":true,"result":{"displayText":"**Amp Free:** 40% remaining today (resets daily) - https://ampcode.com/settings\n**Amp Megawatt Tier:** agent usage $15 of $20 remaining (75%), orb usage 600h of 750h a1.small orb hours remaining (80%) - period 2026-12-10 to 2027-01-10, resets upon renewal in 14 days\n**Individual credits:** $8.50 remaining - https://ampcode.com/settings\n**Workspace acme:** $1,030 remaining"}}
+= plan Megawatt
+= Day · Amp Free 60% until 2026-12-27T01:00:00Z
+= Month 25% until 2027-01-10T00:00:00Z ($5.00 / $20.00)
+= Orb 20% until 2027-01-10T00:00:00Z for 31d (150 / 750 hours)
+= Balance: $8.50
+= Workspace acme: $1,030
+== amp
+AMP_API_KEY = k1
+? POST https://ampcode.com/api/internal?userDisplayBalanceInfo
+& Authorization: Bearer k1
+{"ok":true,"result":{"displayText":"Amp Free: $4/$10 remaining (replenishes +$0.50/hour)"}}
+= plan Amp Free
+= Amp Free 60% ($6.00 / $10.00)
+== augment
+COOKIE = sid=c1
+? GET https://app.augmentcode.com/api/credits
+& Cookie: sid=c1
+{"usageUnitsRemaining":450,"usageUnitsConsumedThisBillingCycle":150,"usageUnitsAvailable":600}
+? GET https://app.augmentcode.com/api/subscription
+& Cookie: sid=c1
+{"planName":"Indie","billingPeriodEnd":"2027-01-15T00:00:00Z"}
+= plan Indie
+= Month 25% until 2027-01-15T00:00:00Z (150 / 600 credits)
+== chatbox
+CHATBOX_LICENSE_KEY = k1
+? GET https://api.chatboxai.app/api/license/detail/realtime
+& Authorization: k1
+{"data":{"name":"Chatbox AI Pro","status":"active","unified_token_usage":3500000,"unified_token_limit":12000000,"unified_token_usage_details":[{"type":"plan","token_usage":3000000,"token_limit":10000000,"expires_at":null}],"aggregated_reward_details":{"token_usage":500000,"token_limit":2000000},"expansion_pack_usage":100000,"expansion_pack_limit":1000000,"image_used_count":20,"image_total_quota":100,"token_next_refresh_time":"2027-01-10T00:00:00Z","token_expire_time":"2027-06-10T00:00:00Z"}}
+= plan Chatbox AI Pro
+= Plan 30% until 2027-01-10T00:00:00Z (3,000,000 / 10,000,000 tokens)
+= Credits 25% (500,000 / 2,000,000 tokens)
+= Top-up 10% (100,000 / 1,000,000 tokens)
+= Images 20% (20 / 100 images)
+== chutes
+CHUTES_API_KEY = k1
+? GET https://api.chutes.ai/users/me/subscription_usage
+& Authorization: Bearer k1
+{"subscription":true,"plan":"Plus","monthly":{"usage":20,"cap":50,"remaining":30,"reset_at":"2027-01-15T00:00:00Z"},"four_hour":{"usage":1,"cap":4,"remaining":3,"reset_at":"2026-12-27T20:00:00Z"}}
+= plan Plus
+= 4-hour 25% until 2026-12-27T20:00:00Z for 4h 0m (1 / 4)
+= Month 40% until 2027-01-15T00:00:00Z (20 / 50)
+== chutes
+CHUTES_API_KEY = k1
+? GET https://api.chutes.ai/users/me/subscription_usage
+& Authorization: Bearer k1
+{"subscription":false}
+? GET https://api.chutes.ai/users/me/quotas
+& Authorization: Bearer k1
+[{"chute_id":"*","quota":300}]
+? GET https://api.chutes.ai/users/me/quota_usage/%2A
+& Authorization: Bearer k1
+{"quota":300,"used":60}
+= plan No subscription
+= Quota 20% (60 / 300)
+== clinepass
+CLINE_API_KEY = k1
+? GET https://api.cline.bot/api/v1/users/me/plan/usage-limits
+& Authorization: Bearer k1
+{"success":true,"data":{"limits":[{"type":"five_hour","percentUsed":20,"resetsAt":"2027-01-10T15:00:00Z"},{"type":"weekly","percentUsed":45.5,"resetsAt":"2027-01-14T00:00:00Z"},{"type":"monthly","percentUsed":10,"resetsAt":null}]}}
+= Session 20% until 2027-01-10T15:00:00Z
+= Week 46% until 2027-01-14T00:00:00Z
+= Month 10%
+== commandcode
+COMMAND_CODE_API_KEY = k1
+? GET https://api.commandcode.ai/alpha/billing/credits
+& Authorization: Bearer k1
+{"credits":{"monthlyCredits":24,"monthlyCreditsGranted":30,"purchasedCredits":5},"windowLimits":{"fiveHour":{"used":1,"cap":4,"resetAt":"2026-12-27T20:00:00Z"},"weekly":{"used":6,"cap":12,"resetAt":"2027-01-01T00:00:00Z"}}}
+? GET https://api.commandcode.ai/alpha/billing/subscriptions
+& Authorization: Bearer k1
+{"data":{"planId":"individual-pro","currentPeriodEnd":"2027-01-15T00:00:00Z"}}
+= plan Pro
+= Session 25% until 2026-12-27T20:00:00Z
+= Week 50% until 2027-01-01T00:00:00Z
+= Month 20% until 2027-01-15T00:00:00Z ($6.00 / $30.00)
+= Left this month: $24.00
+= Bought: $5.00
+== devin
+DEVIN_BEARER_TOKEN = k1
+DEVIN_ORGANIZATION = org-abc
+? GET https://app.devin.ai/api/org-abc/billing/quota/usage
+& Authorization: Bearer k1
+& x-cog-org-id: org-abc
+{"daily_percentage":42,"weekly_percentage":0.3,"daily_reset_at":"2026-12-28T08:00:00Z","weekly_reset_at":"2027-01-03T08:00:00Z","hide_daily_quota":false,"plan_name":"Pro","overage_balance":12.5}
+= plan Pro
+= Day 42% until 2026-12-28T08:00:00Z
+= Week 30% until 2027-01-03T08:00:00Z
+= Balance: $12.50
+== devpass
+DEVPASS_API_KEY = k1
+? GET https://api.llmgateway.io/v1/key
+& Authorization: Bearer k1
+{"data":{"devPlan":"pro","usage":"48.20","limit":null,"devPlanCreditsUsed":"30.00","devPlanCreditsLimit":"120.00","devPlanCreditsRemaining":"90.00","devPlanPremiumCreditsUsed":"6.00","devPlanPremiumWeeklyLimit":"15.00","devPlanPremiumWeekResetsAt":"2026-12-31T00:00:00Z"}}
+= plan Pro
+= Plan credits 25% ($30.00 / $120)
+= Week 40% until 2026-12-31T00:00:00Z ($6.00 / $15.00)
+= Spent by this key: $48.20
+== doubao
+ARK_API_KEY = k1
+? POST https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions
+& Authorization: Bearer k1
+& "max_tokens":1
+! x-ratelimit-limit-requests: 1000
+! x-ratelimit-remaining-requests: 750
+! x-ratelimit-reset-requests: 2h30m0s
+{"id":"x1"}
+= Requests 25% until 2026-12-26T23:50:00Z (250 / 1,000 requests)
+== factory
+FACTORY_API_KEY = k1
+? GET https://api.factory.ai/api/billing/limits
+& Authorization: Bearer k1
+& x-factory-client: web-app
+{"usesTokenRateLimitsBilling":true,"hasActiveSubscription":true,"limits":{"standard":{"fiveHour":{"usedPercent":30,"windowEnd":"2027-01-10T14:00:00.000Z","secondsRemaining":7200},"weekly":{"usedPercent":50,"windowEnd":"2027-01-15T12:00:00.000Z","secondsRemaining":432000},"monthly":{"usedPercent":15,"windowEnd":"2027-02-01T12:00:00.000Z","secondsRemaining":1900800}},"core":{"fiveHour":{"usedPercent":0,"windowEnd":null,"secondsRemaining":null},"weekly":{"usedPercent":5,"windowEnd":"2027-01-15T12:00:00.000Z","secondsRemaining":432000},"monthly":{"usedPercent":2,"windowEnd":"2027-02-01T12:00:00.000Z","secondsRemaining":1900800}}},"overagePreference":"extraUsage","canManageOverage":true,"extraUsageBalanceCents":1500,"extraUsageAllowed":true}
+? GET https://api.factory.ai/api/app/auth/me
+& Authorization: Bearer k1
+{"userProfile":{"id":"user_123"},"organization":{"subscription":{"factoryTier":"pro","orbSubscription":{"plan":{"name":"Pro Monthly"}}}}}
+= plan Pro Monthly
+= Session 30% until 2027-01-10T14:00:00Z
+= Week 50% until 2027-01-15T12:00:00Z
+= Month 15% until 2027-02-01T12:00:00Z
+= Week · Core 5% until 2027-01-15T12:00:00Z
+= Balance: $15.00
+== factory
+FACTORY_API_KEY = k1
+? GET https://api.factory.ai/api/billing/limits
+& Authorization: Bearer k1
+{"usesTokenRateLimitsBilling":false}
+? GET https://api.factory.ai/api/app/auth/me
+& Authorization: Bearer k1
+{"userProfile":{"id":"user_123"}}
+? GET https://api.factory.ai/api/organization/subscription/usage?useCache=true&userId=user_123
+& Authorization: Bearer k1
+{"usage":{"endDate":1801440000000,"standard":{"userTokens":5000000,"totalAllowance":20000000},"premium":{"userTokens":0,"totalAllowance":0}}}
+= Month 25% until 2027-02-01T00:00:00Z (5,000,000 / 20,000,000 tokens)
+== gemini
+GEMINI_ACCESS_TOKEN = k1
+? POST https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist
+& Authorization: Bearer k1
+& GEMINI_CLI
+{"currentTier":{"id":"standard-tier"},"paidTier":{"name":"Code Assist Standard"},"cloudaicompanionProject":"demo-project-1"}
+? POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota
+& Authorization: Bearer k1
+& {"project":"demo-project-1"}
+{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.7,"resetTime":"2026-12-28T10:00:00Z"},{"modelId":"gemini-3-pro-preview","remainingFraction":0.55,"resetTime":"2026-12-28T09:00:00Z"},{"modelId":"gemini-2.5-flash","remainingFraction":0.9,"resetTime":"2026-12-28T10:00:00Z"},{"modelId":"gemini-2.5-flash-lite","remainingFraction":0.95,"resetTime":"2026-12-28T10:00:00Z"}]}
+= plan Code Assist Standard
+= Day · Pro 45% until 2026-12-28T09:00:00Z
+= Day · Flash 10% until 2026-12-28T10:00:00Z
+= Day · Flash Lite 5% until 2026-12-28T10:00:00Z
+== gitkraken
+GITKRAKEN_API_TOKEN = k1
+? GET https://api.gitkraken.dev/v1/ai-tasks/usage
+& Authorization: Bearer k1
+& Client-Name: Ichor
+{"data":{"used":100,"limit":400,"resetsOn":"2027-01-11T00:00:00Z","sharedUsed":50,"organization":{"used":600,"limit":1000}},"error":null}
+= Week 25% until 2027-01-11T00:00:00Z (100 / 400 credits)
+= Week · Shared 60% until 2027-01-11T00:00:00Z (600 / 1,000 credits)
+== grok
+GROK_OAUTH_TOKEN = k1
+? GET https://cli-chat-proxy.grok.com/v1/billing?format=credits
+& Authorization: Bearer k1
+& x-xai-token-auth: xai-grok-cli
+{"config":{"creditUsagePercent":35,"currentPeriod":{"start":"2026-12-25T00:00:00Z","end":"2027-01-01T00:00:00Z"},"onDemandCap":{"val":5000},"onDemandUsed":{"val":1000},"prepaidBalance":{"val":1250},"subscriptionTier":"SuperGrok"}}
+= plan SuperGrok
+= Week 35% until 2027-01-01T00:00:00Z
+= Week · On demand 20% until 2027-01-01T00:00:00Z ($10.00 / $50.00)
+= Balance: $12.50
+== helmcode
+COOKIE = sid=c1
+SITE = https://cloud-api.helmcode.com
+? GET https://cloud-api.helmcode.com/api/usage/credits
+& Cookie: sid=c1
+& Origin: https://cloud.helmcode.com
+{"enabled":true,"allowanceCredits":1000,"usedCredits":250,"periodStart":"2026-12-15T00:00:00Z","periodEnd":"2027-01-15T00:00:00Z","packCredits":100,"frozen":false}
+= Month 25% until 2027-01-15T00:00:00Z (250 / 1,000 credits)
+= Top-up: 100 credits
+== helmcode
+COOKIE = sid=c1
+SITE = https://cloud-api.helmcode.com
+? GET https://cloud-api.helmcode.com/api/usage/credits
+& Cookie: sid=c1
+{"enabled":false}
+? GET https://cloud-api.helmcode.com/api/usage/quota
+& Cookie: sid=c1
+{"periodStart":"2026-12-01T00:00:00Z","models":[{"model":"demo-large","cap":1000000,"tokensUsed":600000,"windowHours":null},{"model":"demo-small","cap":2000000,"tokensUsed":200000,"windowHours":5,"periodEnd":"2026-12-27T20:00:00Z"}]}
+? GET https://cloud-api.helmcode.com/api/billing
+& Cookie: sid=c1
+{"subscription":{"premium":true}}
+? GET https://cloud-api.helmcode.com/api/billing/credits
+& Cookie: sid=c1
+{"balanceMicros":7500000,"currency":"EUR"}
+= demo-large 60% until 2027-01-01T00:00:00Z (600,000 / 1,000,000 tokens)
+= demo-small 10% until 2026-12-27T20:00:00Z for 5h 0m (200,000 / 2,000,000 tokens)
+= Balance: €7.50
+== ibmbob
+BOBSHELL_API_KEY = k1
+? GET https://api.us-east.bob.ibm.com/admin/v1/profile
+& Authorization: Apikey k1
+{"instances":[{"instance_id":"inst-01","user_id":"user-07","region_domain":"us-east.bob.ibm.com","plan_name":"Pro","refresh_at":1801440000,"teams":[{"id":"team-a","name":"Core","budget_limit":400},{"id":"team-b","name":"Labs","budget_limit":100}]}]}
+? GET https://api.us-east.bob.ibm.com/admin/v1/teams/team-a/users/user-07
+& Authorization: Apikey k1
+& x-instance-id: inst-01
+& x-team-id: team-a
+{"usage":120.5,"budget_limit":400}
+? GET https://api.us-east.bob.ibm.com/admin/v1/teams/team-b/users/user-07
+& x-team-id: team-b
+{"usage":29.5,"budget_limit":null}
+= plan Pro
+= Month 30% until 2027-02-01T00:00:00Z (150 / 500 Bobcoins)
+== kilo
+KILO_API_KEY = k1
+? GET https://app.kilo.ai/api/trpc/user.getCreditBlocks,kiloPass.getState?batch=1&input=%7B%220%22%3A%7B%22json%22%3Anull%7D%2C%221%22%3A%7B%22json%22%3Anull%7D%7D
+& Authorization: Bearer k1
+[{"result":{"data":{"json":{"creditBlocks":[{"amount_mUsd":20000000,"balance_mUsd":5000000},{"amount_mUsd":10000000,"balance_mUsd":10000000}],"totalBalance_mUsd":15000000}}}},{"result":{"data":{"json":{"subscription":{"tier":"tier_49","currentPeriodUsageUsd":14.7,"currentPeriodBaseCreditsUsd":49,"currentPeriodBonusCreditsUsd":24.5,"nextBillingAt":"2027-01-28T09:00:00.000Z","nextRenewalAt":null}}}}}]
+= plan Pro
+= Credits 50% ($15.00 / $30.00)
+= Month 20% until 2027-01-28T09:00:00Z ($14.70 / $73.50)
+= Balance: $15.00
+== kimi
+KIMI_CODE_API_KEY = k1
+REGION = https://api.kimi.com
+? GET https://api.kimi.com/coding/v1/usages
+& Authorization: Bearer k1
+{"user":{"membership":{"level":"LEVEL_INTERMEDIATE"}},"usage":{"limit":"2000","used":"700","remaining":"1300","resetTime":"2027-01-14T08:00:00Z"},"limits":[{"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},"detail":{"limit":"200","used":"30","remaining":"170","resetTime":"2027-01-10T15:00:00Z"}}],"usages":{"limit_7d":{"used_ratio":0.42,"reset_time":"2027-01-14T08:00:00Z"},"limit_5h":{"used_ratio":0.1,"reset_time":"2027-01-10T15:00:00Z"},"limit_month_total":{"used_ratio":0.25,"reset_time":"2027-02-01T00:00:00Z"}}}
+= plan Allegretto
+= Session 15% until 2027-01-10T15:00:00Z
+= Week 42% until 2027-01-14T08:00:00Z
+= Month 25% until 2027-02-01T00:00:00Z
+== manus
+COOKIE = a=1; session_id=k1
+? POST https://api.manus.im/user.v1.UserService/GetAvailableCredits
+& Authorization: Bearer k1
+& Connect-Protocol-Version: 1
+{"totalCredits":2500,"freeCredits":300,"periodicCredits":1200,"proMonthlyCredits":4000,"refreshCredits":225,"maxRefreshCredits":300,"nextRefreshTime":"2026-12-28T00:00:00Z","refreshInterval":"daily"}
+= Day 25% until 2026-12-28T00:00:00Z (75 / 300 credits)
+= Month 70% (2,800 / 4,000 credits)
+= Left: 2,500 credits
+= Free: 300 credits
+== mimo
+MIMO_API_KEY = k1
+REGION = https://token-plan-cn.xiaomimimo.com
+? GET https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan
+& Authorization: Bearer k1
+{"object":"token_plan","plan_code":"pro","period":{"start_at":"2027-01-01 00:00:00","end_at":"2027-02-01 00:00:00"},"quota":{"total_credits":4000000,"used_credits":1000000,"remaining_credits":3000000},"auto_renew":true,"claw_enabled":false}
+= plan Pro
+= Month 25% until 2027-02-01T00:00:00Z (1,000,000 / 4,000,000 credits)
+== minimax
+MINIMAX_CODING_API_KEY = k1
+REGION = https://api.minimax.io
+? GET https://api.minimax.io/v1/token_plan/remains
+& Authorization: Bearer k1
+{"model_remains":[{"model_name":"general","start_time":1798365600000,"end_time":1798383600000,"current_interval_status":1,"current_interval_remaining_percent":70,"current_interval_total_count":0,"current_interval_usage_count":0,"weekly_start_time":1797811200000,"weekly_end_time":1798416000000,"current_weekly_status":1,"current_weekly_remaining_percent":45,"current_weekly_total_count":0,"current_weekly_usage_count":0},{"model_name":"video","start_time":1798329600000,"end_time":1798416000000,"current_interval_status":3,"current_interval_total_count":0,"current_interval_usage_count":0}],"current_subscribe_title":"Plus","points_balance":300,"base_resp":{"status_code":0,"status_msg":"success"}}
+= plan Plus
+= Session 30% until 2026-12-27T15:00:00Z
+= Week 55% until 2026-12-28T00:00:00Z
+= Points: 300
+== minimax
+MINIMAX_CODING_API_KEY = k1
+REGION = https://api.minimax.io
+? GET https://api.minimax.io/v1/token_plan/remains
+& Authorization: Bearer k1
+{"base_resp":{"status_code":1004,"status_msg":"login fail"}}
+= bad signed_out
+== ollama
+OLLAMA_API_KEY = k1
+? GET https://ollama.com/api/balance
+& Authorization: Bearer k1
+{"included":{"balance_usd":45,"allowance_usd":60,"period":{"from":"2027-01-05T08:00:00Z","until":"2027-02-05T08:00:00Z"}},"purchased":{"balance_usd":10}}
+= Month 25% until 2027-02-05T08:00:00Z ($15.00 / $60.00)
+= Balance: $10.00
+== ollama
+OLLAMA_API_KEY = k1
+? GET https://ollama.com/api/balance
+& Authorization: Bearer k1
+{"included":{"session":{"remaining_percent":80,"resets_at":"2027-01-10T15:00:00Z"},"weekly":{"remaining_percent":35,"resets_at":"2027-01-11T00:00:00Z"}},"purchased":{"balance_usd":0}}
+= Session 20% until 2027-01-10T15:00:00Z
+= Week 65% until 2027-01-11T00:00:00Z
+= Balance: $0.00
+== perplexity
+COOKIE = x=1; __Secure-authjs.session-token.0=ab; __Secure-authjs.session-token.1=cd
+? GET https://www.perplexity.ai/rest/billing/credits?version=2.18&source=default
+& Cookie: __Secure-authjs.session-token=abcd
+{"balance_cents":2300,"renewal_date_ts":1799712000,"current_period_purchased_cents":2000,"total_usage_cents":1200,"credit_grants":[{"type":"recurring","amount_cents":1000,"expires_at_ts":null},{"type":"promotional","amount_cents":500,"expires_at_ts":1801440000},{"type":"purchased","amount_cents":2000,"expires_at_ts":null}]}
+= plan Pro
+= Month 100% until 2027-01-12T00:00:00Z (1,000 / 1,000 credits)
+= Bought 10% (200 / 2,000 credits)
+= Bonus 0% (0 / 500 credits)
+= Balance: $23.00
+== qoder
+COOKIE = sid=c1
+? GET https://qoder.com/api/v2/me/usages/big_model_credits
+& Cookie: sid=c1
+& Bx-V: 2.5.35
+{"totalQuota":{"quotaSummary":{"usedValue":600,"limitValue":2000,"remainingValue":1400,"usagePercentage":30,"unit":"credits"}},"sharedQuota":null,"nextResetAt":1801440000000}
+= Credits 30% until 2027-02-01T00:00:00Z (600 / 2,000 credits)
+= Left: 1,400 credits
+== qoder
+COOKIE = sid=c1
+? GET https://qoder.com/api/v2/me/usages/big_model_credits
+& Cookie: sid=c1
+{"totalQuota":{"quotaSummary":{"usedValue":0,"limitValue":0,"remainingValue":0}},"sharedQuota":null,"nextResetAt":null}
+? GET https://qoder.com/sash/api/v2/me/usage
+& Cookie: sid=c1
+{"displayMode":"enterprise"}
+? GET https://qoder.com/api/v1/me/organization-shared-usages/big_model_credits
+& Cookie: sid=c1
+{"shared_quota":{"quota_summary":{"used_value":1500,"limit_value":6000,"remaining_value":4500}}}
+? GET https://qoder.com/api/v1/me/userplan
+& Cookie: sid=c1
+{"next_refresh_date":"2027-02-01T00:00:00Z"}
+= Shared credits 25% until 2027-02-01T00:00:00Z (1,500 / 6,000 credits)
+== raycast
+COOKIE = c1
+? GET https://www.raycast.com/frontend_api/current_user/ai_credits
+& Cookie: __raycast_session=c1
+{"remaining_balance_credits":"750","total_balance_credits":"1000","next_credits_at":"2027-02-01T00:00:00Z","funding_subscription":{"tier":"pro_plus"}}
+= plan Pro+
+= Credits 25% until 2027-02-01T00:00:00Z (250 / 1,000 credits)
+= Left: 750 credits
+== sakana
+SAKANA_API_KEY = k1
+? GET https://api.sakana.ai/v1/usage
+& Authorization: Bearer k1
+{"billing_mode":"subscription_then_payasyougo","window_usage":{"usage_percent":22.5,"reset_at":"2026-12-27T15:00:00Z"},"weekly_usage":{"usage_percent":61,"reset_at":"2026-12-28T00:00:00Z"},"pay_as_you_go":{"available_amount_micro_usd":4250000}}
+= plan Subscription, then pay as you go
+= Session 23% until 2026-12-27T15:00:00Z
+= Week 61% until 2026-12-28T00:00:00Z
+= Balance: $4.25
+== stepfun
+STEPFUN_TOKEN = e30.eyJkZXZpY2VfaWQiOiJkZXYtMSJ9.x...e30.eyJzdWIiOiIxIn0.y
+REGION = https://platform.stepfun.com
+? POST https://platform.stepfun.com/api/step.openapi.devcenter.Dashboard/QueryStepPlanRateLimit
+& Oasis-Webid=dev-1
+& oasis-appid: 10300
+{"status":1,"five_hour_usage_left_rate":0.75,"five_hour_usage_reset_time":"1798401600","weekly_usage_left_rate":0.5,"weekly_usage_reset_time":"1798761600"}
+? POST https://platform.stepfun.com/api/step.openapi.devcenter.Dashboard/GetStepPlanStatus
+{"status":1,"subscription":{"name":"Plus"}}
+= plan Plus
+= Session 25% until 2026-12-27T20:00:00Z
+= Week 50% until 2027-01-01T00:00:00Z
+== stepfun
+STEPFUN_TOKEN = e30.eyJkZXZpY2VfaWQiOiJkZXYtMSJ9.x...e30.eyJzdWIiOiIxIn0.y
+REGION = https://platform.stepfun.com
+? POST https://platform.stepfun.com/api/step.openapi.devcenter.Dashboard/QueryStepPlanRateLimit
+& oasis-webid: dev-1
+{"status":1,"plan_credit_rate_limit":{"credit_buckets":[{"credit_total":"800","credit_residual":"500"},{"credit_total":"200","credit_residual":"200"}],"subscription_credit_left_rate":0.7,"subscription_credit_reset_time":"1799971200"}}
+? POST https://platform.stepfun.com/api/step.openapi.devcenter.Dashboard/GetStepPlanStatus
+{"status":1,"subscription":{"name":"Plus"}}
+= plan Plus
+= Month 30% until 2027-01-15T00:00:00Z (300 / 1,000 credits)
+== synthetic
+SYNTHETIC_API_KEY = k1
+? GET https://api.synthetic.new/v2/quotas
+& Authorization: Bearer k1
+{"subscription":{"limit":500,"requests":0,"renewsAt":"2026-12-27T21:00:00Z"},"search":{"hourly":{"limit":250,"requests":50,"renewsAt":"2026-12-27T19:00:00Z"}},"weeklyTokenLimit":{"nextRegenAt":"2026-12-27T20:00:00Z","percentRemaining":60,"maxCredits":"$24.00","remainingCredits":"$14.40","nextRegenCredits":"$0.48"},"rollingFiveHourLimit":{"nextTickAt":"2026-12-27T18:15:00Z","tickPercent":0.05,"remaining":450,"max":600,"limited":false}}
+= Session 25% until 2026-12-27T18:15:00Z (150 / 600 requests)
+= Week 40% until 2026-12-27T20:00:00Z ($9.60 / $24.00)
+= Search 20% until 2026-12-27T19:00:00Z for 1h 0m (50 / 250 requests)
+== t3chat
+COOKIE = sid=c1
+? GET https://t3.chat/api/trpc/getCustomerData?batch=1&input=%7B%220%22%3A%7B%22json%22%3A%7B%22sessionId%22%3Anull%7D%2C%22meta%22%3A%7B%22values%22%3A%7B%22sessionId%22%3A%5B%22undefined%22%5D%7D%7D%7D%7D
+& Cookie: sid=c1
+& trpc-accept: application/jsonl
+{"json":[2,0,[[{"usageBand":"low","usageFourHourPercentage":20,"usageFourHourNextResetAt":1799593200000,"usageMonthPercentage":35,"subTier":"pro","subscription":{"productName":"pro-monthly","status":"active","currentPeriodEnd":1801440000000}}]]]}
+= plan Pro Monthly
+= Base 20% until 2027-01-10T15:00:00Z for 4h 0m
+= Overage 35% until 2027-02-01T00:00:00Z
+== traecn
+COOKIE = sid=c1
+? POST https://api.trae.cn/cloudide/api/v3/common/GetUserToken
+& Cookie: sid=c1
+{"Result":{"Token":"demo.jwt.token"}}
+? POST https://api.trae.cn/trae/api/v2/pay/user_current_entitlement_list
+& Cookie: sid=c1
+& Authorization: Cloud-IDE-JWT demo.jwt.token
+& "require_usage":true
+{"is_credits_billing":true,"usage_summary":{"total_amount":1000,"consumed_amount":350},"user_entitlement_pack_list":[{"group_type":0,"status":1,"display_desc":"Pro"},{"group_type":2,"status":1,"display_desc":"Bonus"}]}
+= plan Pro
+= Credits 35% (350 / 1,000 credits)
+= Left: 650 credits
+== v0
+V0_API_KEY = k1
+V0_SCOPE = my team
+? GET https://api.v0.dev/v1/user/billing?scope=my%20team
+& Authorization: Bearer k1
+{"billingType":"token","data":{"billingCycle":{"start":1796083200000,"end":1798761600000},"balance":{"total":20,"remaining":15},"onDemand":{"balance":5}}}
+? GET https://api.v0.dev/v1/rate-limits?scope=my%20team
+& Authorization: Bearer k1
+{"limit":1000,"remaining":900,"reset":1798416000000}
+= Billing 25% until 2027-01-01T00:00:00Z (5 / 20)
+= Rate limit 10% until 2026-12-28T00:00:00Z (100 / 1,000 requests)
+= On demand: 5
+== warp
+WARP_API_KEY = k1
+? POST https://app.warp.dev/graphql/v2?op=GetRequestLimitInfo
+& Authorization: Bearer k1
+& User-Agent: Warp/1.0
+& query GetRequestLimitInfo($requestContext
+{"data":{"user":{"__typename":"UserOutput","user":{"requestLimitInfo":{"requestLimit":1500,"requestsUsedSinceLastRefresh":600,"nextRefreshTime":"2027-01-10T00:00:00Z","isUnlimited":false},"bonusGrants":[{"requestCreditsGranted":400,"requestCreditsRemaining":300}],"workspaces":[{"bonusGrantsInfo":{"grants":[{"requestCreditsGranted":600,"requestCreditsRemaining":450}]}}]}}}}
+= Credits 40% until 2027-01-10T00:00:00Z (600 / 1,500 credits)
+= Extra credits 25% (250 / 1,000 credits)
+== xkiro
+XKIRO_API_KEY = k1
+? GET https://api.xkiro.com/v1/usage
+& Authorization: Bearer k1
+{"object":"usage","plan":"Starter","free_tokens":{"used_today":400000,"limit_per_day":1000000,"remaining":600000}}
+= plan Starter
+= Day 40% until 2026-12-27T00:00:00Z (400,000 / 1,000,000 tokens)
+== zai
+Z_AI_API_KEY = k1
+REGION = https://open.bigmodel.cn
+? GET https://open.bigmodel.cn/api/monitor/usage/quota/limit
+& Authorization: Bearer k1
+{"code":200,"msg":"Operation successful","success":true,"data":{"level":"pro","limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":30,"nextResetTime":1798329600000},{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":45,"nextResetTime":1798880400000},{"type":"TIME_LIMIT","unit":5,"number":1,"usage":1000,"currentValue":200,"remaining":800,"percentage":20,"nextResetTime":1800435600000}]}}
+? GET https://www.bigmodel.cn/api/biz/account/query-customer-account-report
+& Authorization: Bearer k1
+{"code":200,"success":true,"data":{"availableBalance":88.5,"balance":88.5}}
+= plan Pro
+= Session 30% until 2026-12-27T00:00:00Z
+= Week 45% until 2027-01-02T09:00:00Z
+= Month · MCP 20% until 2027-01-20T09:00:00Z
+= Balance: 88.50 CNY
+== zed
+COOKIE = c1
+? GET https://cloud.zed.dev/frontend/billing/usage
+& Cookie: zed.session=c1
+{"plan":"zed_pro","current_usage":{"edit_predictions":{"used":500,"limit":{"limited":2000}},"token_spend":{"spend_in_cents":300,"limit_in_cents":1000}}}
+= plan Zed Pro
+= Edit predictions 25% (500 / 2,000)
+= Tokens 30% ($3.00 / $10.00)
+== abliteration
+ABLITERATION_API_KEY = k1
+? GET https://api.abliteration.ai/v1/credits
+& Authorization: Bearer k1
+{"data":{"total_credits":80,"total_usage":20}}
+= Credits 25% ($20.00 / $80.00)
+= Balance: $60.00
+== aerostack
+AEROSTACK_TOKEN = k1
+? GET https://api.aerostack.dev/api/billing/usage
+& Authorization: Bearer k1
+{"tier":"Pro","period":"2027-01","usage":{"ai_tokens":{"used":300000,"limit":2000000}}}
+= plan Pro
+= Month 15% (300,000 / 2,000,000 tokens)
+== aiand
+AIAND_API_KEY = k1
+? GET https://api.aiand.com/logs?range=30days&limit=100
+& Authorization: Bearer k1
+{"data":[{"cost":"1.25000000","currency":"usd"},{"cost":"0.50000000","currency":"usd"}],"has_more":true,"next_after":"c_200","next_after_id":"req_200"}
+? GET https://api.aiand.com/logs?range=30days&limit=100&after=c_200&after_id=req_200
+& Authorization: Bearer k1
+{"data":[{"cost":"0.25000000","currency":"usd"}],"has_more":false,"next_after":null,"next_after_id":null}
+= Spent, 30 days: $2.00
+== aixy
+AIXY_API_KEY = k1
+? GET https://api.aixy-gateway.com/v1/usage
+& Authorization: Bearer k1
+{"object":"key.usage","currency":"USD","as_of":"2026-12-27T12:00:00Z","key":{"id":"key_1","name":"demo","project_id":"prj_1","project_name":"Shop"},"budgets":[{"id":"b1","scope":"project","interval":"monthly","enforcement":"hard","shared":true,"limit_usd":"100.00","spend_status":"available","spend_usd":"38.00","remaining_usd":"62.00","availability":{"status":"available","spent_usd":"38.00","reserved_usd":"2.00","remaining_usd":"60.00"},"starts_at":"2026-12-01T00:00:00Z","resets_at":"2027-01-01T00:00:00Z"},{"id":"b2","scope":"api_key","interval":"daily","enforcement":"monitor","shared":false,"limit_usd":"10.00","spend_status":"available","spend_usd":"2.50","remaining_usd":"7.50","availability":{"status":"not_enforced","spent_usd":null,"reserved_usd":null,"remaining_usd":null},"starts_at":"2026-12-27T00:00:00Z","resets_at":"2026-12-28T00:00:00Z"}],"usage":{"window":"7d","spend_usd":"12.00"}}
+= Month · Project 40% until 2027-01-01T00:00:00Z ($40.00 / $100)
+= Day · Key 25% until 2026-12-28T00:00:00Z ($2.50 / $10.00)
+= Spent, 7 days: $12.00
+== atlascloud
+ATLASCLOUD_API_KEY = k1
+? GET https://api.atlascloud.ai/public/v1/balance
+& Authorization: Bearer k1
+{"object":"balance","scope":"account","available":{"value":"42.50","currency":"usd"}}
+= Balance: $42.50
+== cosmic
+COSMIC_TOKEN = k1
+COSMIC_PROJECT_ID = p/1
+? GET https://dapi.cosmicjs.com/v3/projects/usage?project_id=p%2F1
+& Authorization: Bearer k1
+& Origin: https://app.cosmicjs.com
+{"usage":{"ai":{"input_tokens":120000,"output_tokens":45000}},"plan_info":{"ai_tokens":{"max_input":"300k","max_output":300000}}}
+= Month · Input tokens 40% (120,000 / 300,000 tokens)
+= Month · Output tokens 15% (45,000 / 300,000 tokens)
+== deepgram
+DEEPGRAM_API_KEY = k1
+? GET https://api.deepgram.com/v1/projects
+& Authorization: Token k1
+{"projects":[{"project_id":"11111111-2222-3333-4444-555555555555","name":"Demo"}]}
+? GET https://api.deepgram.com/v1/projects/11111111-2222-3333-4444-555555555555/usage/breakdown
+& Authorization: Token k1
+{"start":"2026-12-01","end":"2026-12-27","resolution":{"units":"day","amount":1},"results":[{"hours":10.5,"total_hours":11,"agent_hours":0,"tokens_in":20000,"tokens_out":5000,"tts_characters":50000,"requests":900},{"hours":4.5,"total_hours":5,"agent_hours":0,"tokens_in":4000,"tokens_out":1000,"tts_characters":0,"requests":300}]}
+= Requests: 1,200
+= Audio: 15 hours
+= Tokens: 30,000
+= Speech characters: 50,000
+== deepinfra
+DEEPINFRA_API_KEY = k1
+? GET https://api.deepinfra.com/payment/checklist?compute_owed=true
+& Authorization: Bearer k1
+{"stripe_balance":-42.0,"recent":12.5,"limit":50,"suspended":false,"suspend_reason":null}
+? GET https://api.deepinfra.com/payment/usage?from=current
+& Authorization: Bearer k1
+{"months":[{"period":"2026.12","total_cost":1875}],"initial_month":"2026.03"}
+= Spending limit 25% ($12.50 / $50.00)
+= Balance: $29.50
+= Spent this month: $18.75
+== deepseek
+DEEPSEEK_API_KEY = k1
+? GET https://api.deepseek.com/user/balance
+& Authorization: Bearer k1
+{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"},{"currency":"USD","total_balance":"15.00","granted_balance":"5.00","topped_up_balance":"10.00"}]}
+= Balance: $15.00
+== elevenlabs
+ELEVENLABS_API_KEY = k1
+? GET https://api.elevenlabs.io/v1/user/subscription
+& xi-api-key: k1
+{"tier":"creator","status":"active","character_count":25000,"character_limit":100000,"next_character_count_reset_unix":1799971200,"voice_slots_used":6,"voice_limit":30,"professional_voice_slots_used":1,"professional_voice_limit":2}
+= plan Creator
+= Credits 25% until 2027-01-15T00:00:00Z (25,000 / 100,000 credits)
+= Voices 20% (6 / 30)
+= Professional voices 50% (1 / 2)
+== elevenlabs
+ELEVENLABS_API_KEY = k1
+? GET https://api.elevenlabs.io/v1/user/subscription 401
+& xi-api-key: k1
+{"detail":{"status":"missing_permissions"}}
+= bad tool: This key needs the user_read permission.
+== exa
+EXA_SERVICE_KEY = k1
+EXA_API_KEY_ID = id1
+? GET https://admin-api.exa.ai/team-management/api-keys/id1/usage?start_date=2026-12-01T00%3A00%3A00Z&end_date=2026-12-26T21%3A20%3A00Z
+& x-api-key: k1
+{"total_cost_usd":12.5,"period":{"start":"2026-12-01T00:00:00.000Z","end":"2026-12-27T12:00:00.000Z"}}
+= Spent this month: $12.50
+== fal
+FAL_KEY = k1
+? GET https://api.fal.ai/v1/account/billing?expand=credits
+& Authorization: Key k1
+{"credits":{"current_balance":36.75,"currency":"USD"}}
+= Balance: $36.75
+== fireworks
+FIREWORKS_API_KEY = k1
+? GET https://api.fireworks.ai/v1/accounts
+& Authorization: Bearer k1
+{"accounts":[{"name":"accounts/demo-team"}],"nextPageToken":""}
+? GET https://api.fireworks.ai/v1/accounts/demo-team/billing/summary?startTime=2026-11-26T21%3A20%3A00Z&endTime=2026-12-26T21%3A20%3A00Z
+& Authorization: Bearer k1
+{"lineItems":[{"totalCost":{"currencyCode":"USD","units":"12","nanos":500000000}},{"totalCost":{"currencyCode":"USD","units":"3","nanos":0}}]}
+= Spent, 30 days: $15.50
+== flora
+FLORA_API_KEY = k1
+FLORA_WORKSPACE_ID = ws_1
+? GET https://app.flora.ai/api/v1/workspaces/ws_1/usage?start_date=2026-12-01&end_date=2026-12-26
+& Authorization: Bearer k1
+{"available_cost":40,"currency":"USD","balance_scope":"caller","member_limit":{"limit_cost":100,"period":"month"},"spend":{"status":"available","total_cost":60}}
+= Your allowance: $40.00
+= Spent this month: $60.00
+= Monthly limit: $100
+== futureagi
+FI_API_KEY = k1
+FI_SECRET_KEY = k2
+? GET https://api.futureagi.com/usage/v2/usage-overview/
+& X-Api-Key: k1
+& X-Secret-Key: k2
+{"status":true,"result":{"plan_display_name":"Free","billing_period_start":"2026-12-01","billing_period_end":"2027-01-01","total_estimated_cost":3.5,"dimensions":[{"key":"ai_credits","display_name":"AI credits","display_unit":"credits","current_usage":500,"free_allowance":2000},{"key":"gateway_requests","display_name":"Gateway requests","display_unit":"requests","current_usage":40000,"free_allowance":100000}]}}
+= plan Free
+= Month · AI credits 25% until 2027-01-01T00:00:00Z (500 / 2,000 credits)
+= Month · Gateway 40% until 2027-01-01T00:00:00Z (40,000 / 100,000 requests)
+= Spent, estimated: $3.50
+== huggingface
+HF_TOKEN = k1
+? GET https://huggingface.co/api/settings/billing/usage-v2?startDate=1796083200&endDate=1798320000
+& Authorization: Bearer k1
+{"usage":{"inferenceProviders":{"usedNanoUsd":3500000000,"includedNanoUsd":2000000000,"limitNanoUsd":10000000000,"numRequests":250}}}
+? GET https://huggingface.co/api/spaces/zero-gpu/quota
+& Authorization: Bearer k1
+{"base":1500,"current":1200,"resetsAt":"2026-12-28T06:00:00Z"}
+? GET https://huggingface.co/api/whoami-v2
+& Authorization: Bearer k1
+{"type":"user","isPro":true}
+= plan PRO
+= ZeroGPU 20% until 2026-12-28T06:00:00Z (5 / 25 min)
+= Month 15% ($1.50 / $10.00)
+= Spent this month: $1.50
+= Included: $2.00
+= Requests: 250
+== hyper
+HYPER_API_KEY = k1
+? GET https://hyper.charm.land/v1/credits
+& Authorization: Bearer k1
+{"balance":1250.5}
+= Balance: 1,251 Hypercredits
+== linkup
+LINKUP_API_KEY = k1
+? GET https://api.linkup.so/v1/credits/balance
+& Authorization: Bearer k1
+{"balance":42.5}
+= Balance: 42.5 credits
+== lumo
+UID = u1
+TOKEN = t1
+? GET https://lumo.proton.me/api/payments/v5/products/lumo-credit
+& x-pm-uid: u1
+& Cookie: AUTH-u1=t1
+{"Code":1000,"Balance":"42.50"}
+= Balance: 42.5 credits
+== meshy
+MESHY_API_KEY = k1
+? GET https://api.meshy.ai/openapi/v2/balance
+& Authorization: Bearer k1
+{"balance":1250,"monthly_credits":850,"permanent_credits":400,"monthly_resets_at":1801440000000}
+= Balance: 1,250 credits
+= For this month: 850 credits
+= Without an end: 400 credits
+= Refill: 2027-02-01
+== mistral
+MISTRAL_API_KEY = k1
+? GET https://api.mistral.ai/v1/billing/budget
+& x-api-key: k1
+{"api_budget":{"usage_percentage":37.5,"initial_budget":40,"currency":"EUR","reset_at":"2027-02-01T00:00:00Z"},"vibe_budget":{"usage_percentage":60,"initial_budget":150,"currency":"EUR","reset_at":"2027-02-01T00:00:00Z"}}
+= Month · API 38% until 2027-02-01T00:00:00Z (€15.00 / €40.00)
+= Month · Vibe 60% until 2027-02-01T00:00:00Z (€90.00 / €150)
+== moonshot
+MOONSHOT_API_KEY = k1
+REGION = https://api.moonshot.cn
+? GET https://api.moonshot.cn/v1/users/me/balance
+& Authorization: Bearer k1
+{"code":0,"data":{"available_balance":25.5,"voucher_balance":5.5,"cash_balance":20},"scode":"0x0","status":true}
+= Balance: 25.50 CNY
+== morse
+MORSE_API_KEY = k1
+? GET https://inference.trymorse.ai/v1/key
+& Authorization: Bearer k1
+{"spend_limit":{"limit_micros":50000000,"spent_micros":12500000,"reset":"monthly","resets_at":"2027-02-01T00:00:00Z"},"spend_remaining":{"micros":37500000},"account":null}
+= Month 25% until 2027-02-01T00:00:00Z ($12.50 / $50.00)
+= Left: $37.50
+== morse
+MORSE_API_KEY = k1
+? GET https://inference.trymorse.ai/v1/key
+& Authorization: Bearer k1
+{"spend_limit":null,"spend_remaining":null,"account":{"balance_micros":18250000}}
+= Balance: $18.25
+== munito
+MUNITO_API_KEY = k1
+? GET https://api.munito.ai/admin/v1/limits
+& Authorization: Bearer k1
+{"periods":[{"period":"day","spent_usd":"4.50","limit_usd":"30.00","stopped_until":null},{"period":"month","spent_usd":"88.00","limit_usd":"400.00","stopped_until":null}],"usage_tier":"Tier 2"}
+= plan Tier 2
+= Day 15% ($4.50 / $30.00)
+= Month 22% ($88.00 / $400)
+== neuralwatt
+NEURALWATT_API_KEY = k1
+? GET https://api.neuralwatt.com/v1/quota
+& Authorization: Bearer k1
+{"balance":{"credits_remaining_usd":18.0,"total_credits_usd":25.0,"credits_used_usd":7.0,"accounting_method":"energy"},"subscription":{"plan":"standard","status":"active","auto_renew":true,"current_period_start":"2026-12-10T00:00:00Z","current_period_end":"2027-01-10T00:00:00Z","kwh_included":20,"kwh_used":5,"kwh_remaining":15},"key":{"allowance":{"limit_usd":50,"spent_usd":10,"remaining_usd":40,"period":"monthly","blocked":false}}}
+= plan Standard
+= Month 25% until 2027-01-10T00:00:00Z (5 / 20 kWh)
+= Key 20% ($10.00 / $50.00)
+= Balance: $18.00
+== openai
+OPENAI_API_KEY = k1
+? GET https://api.openai.com/v1/organization/costs?start_time=1795737600&end_time=1798329600&bucket_width=1d&limit=30
+& Authorization: Bearer k1
+{"object":"page","data":[{"object":"bucket","start_time":1795824000,"end_time":1795910400,"results":[{"object":"organization.costs.result","amount":{"value":4.5,"currency":"usd"},"line_item":null}]},{"object":"bucket","start_time":1798243200,"end_time":1798329600,"results":[]},{"object":"bucket","start_time":1798329600,"end_time":1798416000,"results":[{"object":"organization.costs.result","amount":{"value":"1.50","currency":"usd"},"line_item":null}]}],"has_more":false,"next_page":null}
+= Spent, 30 days: $6.00
+== openai
+OPENAI_API_KEY = k1
+? GET https://api.openai.com/v1/organization/costs?start_time=1795737600&end_time=1798329600&bucket_width=1d&limit=30 403
+& Authorization: Bearer k1
+{}
+? GET https://api.openai.com/v1/dashboard/billing/credit_grants
+& Authorization: Bearer k1
+{"object":"credit_summary","total_granted":50.0,"total_used":20.0,"total_available":30.0,"grants":{"object":"list","data":[{"object":"credit_grant","grant_amount":50.0,"used_amount":20.0,"expires_at":1811808000}]}}
+= API credits 40% ($20.00 / $50.00)
+= Balance: $30.00
+== openrouter
+OPENROUTER_API_KEY = k1
+? GET https://openrouter.ai/api/v1/key
+& Authorization: Bearer k1
+{"data":{"limit":80,"limit_remaining":60,"limit_reset":"weekly","usage":92.5,"usage_daily":3.2,"usage_weekly":20,"usage_monthly":31.4,"is_management_key":false,"budgets":[{"scope":"key_limit","resets_at":"2027-01-11T00:00:00.000Z"}]}}
+? GET https://openrouter.ai/api/v1/credits
+& Authorization: Bearer k1
+{"data":{"total_credits":150,"total_usage":92.5}}
+= Week 25% until 2027-01-11T00:00:00Z ($20.00 / $80.00)
+= Balance: $57.50
+= Spent this month: $31.40
+= Spent this week: $20.00
+= Spent today: $3.20
+== parallel
+COOKIE = sid=c1
+? POST https://platform.parallel.ai/api/rpc/billing/payments/refresh-balance
+& Cookie: sid=c1
+& Origin: https://platform.parallel.ai
+{"kind":"ok","data":{"balance":2500,"pendingDebitBalanceCents":150}}
+= Balance: $25.00
+= Pending: $1.50
+== poe
+POE_API_KEY = k1
+? GET https://api.poe.com/usage/current_balance
+& Authorization: Bearer k1
+{"current_point_balance":845000}
+= Balance: 845,000 points
+== replicate
+COOKIE = sid=c1
+? GET https://replicate.com/account/billing
+& Cookie: sid=c1
+& Accept: text/html
+<html><script type="application/json" id="react-component-props-1">{"page":null}</script><script type="application/json" id="react-component-props-2">{"page":{"account":{"kind":"user","username":"demo"}}}</script></html>
+? GET https://replicate.com/api/users/demo/invoices
+& Cookie: sid=c1
+{"invoices":[{"type":"monthly-usage","ended_before":null,"total_cost_before_adjustments":"12.50"},{"type":"monthly-usage","ended_before":"2026-12-01T00:00:00Z","total_cost_before_adjustments":"30.00"}]}
+? GET https://replicate.com/api/users/demo/unused-credit
+& Cookie: sid=c1
+{"unused_credit":"20.00"}
+= Spent this month: $12.50
+= Balance: $20.00
+== sailresearch
+SAIL_API_KEY = k1
+? GET https://api.sailresearch.com/v2/usage/summary?range=30d
+& Authorization: Bearer k1
+{"object":"usage.summary","available":true,"has_metronome_customer":true,"balance_unavailable":false,"balance":8000,"period_spend":2000,"effective_range":"30d"}
+= Balance: $80.00
+= Spent, 30 days: $20.00
+== sofya
+SOFYA_API_KEY = k1
+? GET https://sofya.co/v1/auth/me
+& Authorization: Bearer k1
+{"credits":800,"plan_credits":800,"purchased_credits":0,"is_free_tier":true,"credits_reset_at":"2027-01-01T00:00:00Z"}
+= plan Free
+= Balance: 800 credits
+= Refill: 2027-01-01
+== soniox
+SONIOX_ORG_API_KEY = k1
+? GET https://api.soniox.com/v1/organization/balance
+& Authorization: Bearer k1
+{"available_balance_usd":"42.10","invoice_billing_enabled":false}
+? GET https://api.soniox.com/v1/organization/usage/monthly
+& Authorization: Bearer k1
+{"month":"2027-01","usage_usd":"18.00","monthly_budget_usd":"120.00"}
+= Month 15% until 2027-02-01T00:00:00Z ($18.00 / $120)
+= Balance: $42.10
+== tavily
+TAVILY_API_KEY = k1
+? GET https://api.tavily.com/usage
+& Authorization: Bearer k1
+{"key":{"usage":150,"limit":1000},"account":{"current_plan":"Bootstrap","plan_usage":3000,"plan_limit":15000,"paygo_usage":25,"paygo_limit":100}}
+= plan Bootstrap
+= Month 20% (3,000 / 15,000 credits)
+= Month · This key 15% (150 / 1,000 credits)
+= Pay as you go 25% (25 / 100 credits)
+== tinyapi
+COOKIE = sid=c1
+? GET https://tinyapi.rest/api/user/credits
+& Cookie: sid=c1
+{"success":true,"data":{"totalAvailable":1500}}
+= Balance: 1,500 credits
+== tripo
+TRIPO_API_KEY = k1
+? GET https://openapi.tripo3d.ai/v3/account/balance
+& Authorization: Bearer k1
+{"code":0,"data":{"balance":1200,"frozen":50}}
+= Balance: 1,200 credits
+= Reserved: 50 credits
+== trustedrouter
+TRUSTEDROUTER_API_KEY = k1
+? GET https://api.trustedrouter.com/v1/key
+& Authorization: Bearer k1
+{"data":{"limit_microdollars":25000000,"limit_remaining_microdollars":20000000,"usage_microdollars":4800000,"usage_daily_microdollars":600000,"usage_weekly_microdollars":2100000,"usage_monthly_microdollars":4800000}}
+= Limit 20% ($5.00 / $25.00)
+= Spent this month: $4.80
+= Spent this week: $2.10
+= Spent today: $0.60
+== typesafe
+COOKIE = sid=c1
+? GET https://console.typesafe.ai/api/billing/overview
+& Cookie: sid=c1
+& Sec-Fetch-Site: same-origin
+{"billing":{"spent":12.4,"balance":87.6,"cycleLabel":"Dec 2026","plan":"free_plan","credits":[{"amount":100,"remaining":87.6,"expiresAt":"2027-03-31T00:00:00Z"}]}}
+= plan Free
+= Balance: $87.60
+= Spent, Dec 2026: $12.40
+== venice
+VENICE_API_KEY = k1
+? GET https://api.venice.ai/api/v1/billing/balance
+& Authorization: Bearer k1
+{"canConsume":true,"consumptionCurrency":"DIEM","balances":{"diem":7.5,"usd":20},"diemEpochAllocation":10}
+= DIEM 25% (2.5 / 10)
+= Balance: $20.00
+= DIEM: 7.5
+== venice
+VENICE_API_KEY = k1
+? GET https://api.venice.ai/api/v1/billing/balance 401
+& Authorization: Bearer k1
+{}
+? GET https://api.venice.ai/api/v1/api_keys/rate_limits
+& Authorization: Bearer k1
+{"data":{"accessPermitted":true,"balances":{"DIEM":0,"USD":15}}}
+= Balance: $15.00
+= DIEM: 0
+== vercel
+AI_GATEWAY_API_KEY = k1
+? GET https://ai-gateway.vercel.sh/v1/credits
+& Authorization: Bearer k1
+{"balance":"42.50","total_used":"157.50","token_pass":{"granted":"100.00","remaining":"60.00","resets_at":"2027-01-15T00:00:00Z","window":{"limit":"20.00","used":"5.00","started_at":"2026-12-27T10:00:00Z","resets_at":"2026-12-27T15:00:00Z"}}}
+= Session 25% until 2026-12-27T15:00:00Z ($5.00 / $20.00)
+= Month 40% until 2027-01-15T00:00:00Z ($40.00 / $100)
+= Balance: $42.50
+= Spent, all time: $158
+== vercel-budget
+VERCEL_ACCESS_TOKEN = k1
+VERCEL_TEAM_ID = team_1
+? GET https://api.vercel.com/v2/user
+& Authorization: Bearer k1
+{"user":{"id":"abc123"}}
+? GET https://api.vercel.com/ai-gateway/budgets/list?teamId=team_1&scopeType=user&limit=200
+& Authorization: Bearer k1
+{"budgets":[{"scopeType":"user","scopeId":"usr_abc123","active":true,"archived":false,"limitAmount":50,"currentSpend":10,"refreshPeriod":"monthly"},{"scopeType":"user","scopeId":"usr_zzz999","active":true,"archived":false,"source":"default","limitAmount":20,"currentSpend":5,"refreshPeriod":"weekly"}],"nextCursor":null}
+= Month 20% until 2027-01-01T00:00:00Z ($10.00 / $50.00)
+== xai
+XAI_MANAGEMENT_API_KEY = k1
+XAI_TEAM_ID = t1
+? GET https://management-api.x.ai/v1/billing/teams/t1/prepaid/balance
+& Authorization: Bearer k1
+{"total":{"val":"-5000"}}
+? GET https://management-api.x.ai/v1/billing/teams/t1/postpaid/invoice/preview
+& Authorization: Bearer k1
+{"coreInvoice":{"amountAfterVat":"0","prepaidCreditsUsed":{"val":"-700"}}}
+= Balance: $43.00
+= Spent this period: $7.00
+== zenmux
+ZENMUX_MANAGEMENT_API_KEY = k1
+? GET https://zenmux.ai/api/v1/management/subscription/detail
+& Authorization: Bearer k1
+{"success":true,"data":{"plan":{"tier":"pro","expires_at":"2027-01-20T00:00:00Z"},"account_status":"healthy","quota_5_hour":{"usage_percentage":0.35,"resets_at":"2026-12-27T15:00:00Z","max_flows":200,"used_flows":70,"remaining_flows":130},"quota_7_day":{"usage_percentage":0.6,"resets_at":"2026-12-30T00:00:00Z","max_flows":1000,"used_flows":600,"remaining_flows":400}}}
+? GET https://zenmux.ai/api/v1/management/payg/balance
+& Authorization: Bearer k1
+{"success":true,"data":{"currency":"usd","total_credits":25.5,"top_up_credits":20.0,"bonus_credits":5.5}}
+= plan Pro
+= Session 35% until 2026-12-27T15:00:00Z (70 / 200 flows)
+= Week 60% until 2026-12-30T00:00:00Z (600 / 1,000 flows)
+= Balance: $25.50
+== bifrost
+BIFROST_BASE_URL = bifrost.example.com/
+BIFROST_API_KEY = k1
+? GET https://bifrost.example.com/api/governance/virtual-keys/quota
+& x-bf-vk: k1
+{"virtual_key_name":"demo","is_active":true,"budgets":[{"id":"b1","max_limit":10,"current_usage":2.5,"reset_duration":"5h","last_reset":"2027-01-10T08:00:00Z"},{"id":"b2","max_limit":100,"current_usage":30,"reset_duration":"1M","last_reset":"2027-01-01T00:00:00Z","override_amount":50,"override_mode":"forever"}],"rate_limits":[{"token_max_limit":2000000,"token_current_usage":500000,"token_reset_duration":"1d","token_last_reset":"2027-01-10T00:00:00Z","request_max_limit":1000,"request_current_usage":100,"request_reset_duration":"1h","request_last_reset":"2027-01-10T09:00:00Z"}],"rate_limit":null,"provider_configs":[],"model_configs":[]}
+= Session 25% until 2027-01-10T13:00:00Z ($2.50 / $10.00)
+= Month 20% ($30.00 / $150)
+= Tokens 25% for 1d (500,000 / 2,000,000)
+= Requests 10% until 2027-01-10T10:00:00Z for 1h 0m (100 / 1,000)
+== clawrouter
+CLAWROUTER_API_KEY = k1
+? GET https://clawrouter.openclaw.ai/v1/usage
+& Authorization: Bearer k1
+{"budget":{"configured":true,"ledger":"monthly","windowKey":"2026-12","limitMicros":50000000,"spentMicros":12500000,"remainingMicros":37500000},"usage":{"summary":{"requestCount":840,"successCount":830,"errorCount":10,"inputTokens":900000,"outputTokens":100000,"totalTokens":1000000,"actualCostMicros":12500000},"providers":[]}}
+= Month 25% until 2027-01-01T00:00:00Z ($12.50 / $50.00)
+= Requests: 840
+== litellm
+LITELLM_BASE_URL = https://litellm.example.com/v1
+LITELLM_API_KEY = k1
+? GET https://litellm.example.com/key/info
+& Authorization: Bearer k1
+{"key":"abc","info":{"user_id":"u1","team_id":"t1"}}
+? GET https://litellm.example.com/user/info?user_id=u1
+& Authorization: Bearer k1
+{"user_id":"u1","user_info":{"user_id":"u1","spend":20,"max_budget":50,"budget_duration":"30d","budget_reset_at":"2027-02-01T00:00:00Z"},"teams":[{"team_id":"t1","team_alias":"Design","spend":50,"max_budget":200,"budget_duration":"7d","budget_reset_at":"2027-01-15T00:00:00Z"}]}
+= Personal 40% until 2027-02-01T00:00:00Z for 30d ($20.00 / $50.00)
+= Team Design 25% until 2027-01-15T00:00:00Z for 7d ($50.00 / $200)
+== litellm
+LITELLM_BASE_URL = https://litellm.example.com/v1
+LITELLM_API_KEY = k1
+? GET https://litellm.example.com/key/info
+& Authorization: Bearer k1
+{"key":"abc","info":{"user_id":"u1","team_id":"t1"}}
+? GET https://litellm.example.com/user/info?user_id=u1
+& Authorization: Bearer k1
+{"user_id":"u1","user_info":{"user_id":"u1","spend":20,"max_budget":null},"teams":[]}
+? GET https://litellm.example.com/team/info?team_id=t1
+& Authorization: Bearer k1
+{"team_id":"t1","team_info":{"team_id":"t1","team_alias":"Design","spend":50,"max_budget":200,"budget_duration":"7d","budget_reset_at":"2027-01-15T00:00:00Z","team_member_budget_table":null},"team_memberships":[{"user_id":"u1","team_id":"t1","spend":3,"litellm_budget_table":{"max_budget":10,"budget_reset_at":"2027-01-20T00:00:00Z"}}]}
+= Personal 30% until 2027-01-20T00:00:00Z ($3.00 / $10.00)
+= Team Design 25% until 2027-01-15T00:00:00Z for 7d ($50.00 / $200)
+== litellm
+LITELLM_BASE_URL = https://litellm.example.com/v1
+LITELLM_API_KEY = k1
+? GET https://litellm.example.com/key/info 403
+& Authorization: Bearer k1
+{}
+? GET https://litellm.example.com/key/spend/report?start_date=2026-12-01&end_date=2026-12-26
+& Authorization: Bearer k1
+[{"api_key":"abc","total_cost":4.5},{"api_key":"def","total_cost":1.5}]
+= Spent this month: $6.00
+== llmman
+LLMMAN_HOST = 127.0.0.1:17434
+? GET http://127.0.0.1:17434/llmman/node
+{"memory":64000000000,"loaded":{"qwen3:8b":6000000000,"gemma3:12b":10000000000},"stored":{"qwen3:8b":6000000000,"gemma3:12b":10000000000,"llama3.3:70b":40000000000}}
+= Memory 25% (16 / 64 GB)
+= Loaded: 2 models, 16 GB
+= Stored: 3 models, 56 GB
+== llmproxy
+LLM_PROXY_BASE_URL = https://proxy.example.com/v1/
+LLM_PROXY_API_KEY = k1
+? GET https://proxy.example.com/v1/quota-stats
+& Authorization: Bearer k1
+{"summary":{"total_requests":1800,"total_tokens":5400000,"approx_cost":12.6},"providers":{"openai":{"credential_count":3,"active_count":2,"total_requests":1200,"tokens":{"input_cached":1000000,"input_uncached":2000000,"output":600000},"approx_cost":8.1,"quota_groups":[{"remaining_percent":35,"reset_time":"2027-01-10T16:00:00Z"}]},"anthropic":{"credential_count":1,"active_count":1,"total_requests":600,"tokens":{"input_cached":500000,"input_uncached":1000000,"output":300000},"approx_cost":4.5,"quota_groups":{"main":{"remaining_percent":80,"reset_time":"2027-01-12T00:00:00Z"}}}}}
+= Quota 65% until 2027-01-10T16:00:00Z
+= Spent, about: $12.60
+= Requests: 1,800
+= Tokens: 5,400,000
+= Working keys: 3 of 4
+== sub2api
+SUB2API_BASE_URL = https://sub2api.example.com/v1/usage
+SUB2API_API_KEY = k1
+? GET https://sub2api.example.com/v1/usage?days=30&timezone=UTC
+& Authorization: Bearer k1
+{"isValid":true,"planName":"Team","unit":"USD","balance":12.0,"subscription":{"daily_usage_usd":2.0,"weekly_usage_usd":15.0,"monthly_usage_usd":40.0,"daily_limit_usd":10.0,"weekly_limit_usd":50.0,"monthly_limit_usd":null,"expires_at":"2027-01-20T00:00:00Z"},"rate_limits":[{"window":"5h","limit":5.0,"used":3.0,"remaining":2.0,"reset_at":"2026-12-27T15:00:00Z"}]}
+= plan Team
+= Day 20% ($2.00 / $10.00)
+= Week 30% ($15.00 / $50.00)
+= Session 60% until 2026-12-27T15:00:00Z ($3.00 / $5.00)
+= Balance: $12.00
+= Until: 2027-01-20

@@ -1,0 +1,828 @@
+/// The plans you pay for by the month, with limits that start again.
+namespace ichor
+
+/// What a browser says it is, for the sites that answer nothing else.
+const BROWSER: str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
+/// How a page of `site` asks its own server.
+fn from_site(site: str, page: str) -> str {
+    "Origin: $site\nReferer: $site$page\n$BROWSER\nSec-Fetch-Site: same-origin\nSec-Fetch-Mode: cors\nSec-Fetch-Dest: empty"
+}
+
+fn ask_abacus(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = cookie(t.key("COOKIE"), "")
+    let v = t.get("https://apps.abacus.ai/api/_getOrganizationComputePoints", "$heads\nContent-Type: application/json")?
+    let .Some(all) = num(v, "result.totalComputePoints") else { fail said_or_signed_out(text(v, "error")) }
+    let bill = t.post("https://apps.abacus.ai/api/_getBillingInfo", heads, "{}") catch { Refusal { .. } => nothing() }
+    let r = Reading { plan: text(bill, "result.currentTier") }
+    let resets = moment(bill, "result.nextBillingDate")
+    r.part("Credits", all - (num(v, "result.computePointsLeft") ?? 0.0), all, "credits", resets, month_before(resets))
+    if all <= 0.0 { r.note("Credits", "0") }
+    r
+}
+
+/// A service that explains in words that you are signed out, or something else.
+fn said_or_signed_out(words: str) -> Refusal {
+    let s = std.text.lower(words)
+    for sign in ["session", "expired", "login", "log in", "auth", "forbidden", "token", "api key"] { if s.contains(sign) { return signed_out() } }
+    if words.is_empty() { strange() } else { said(words) }
+}
+
+fn ask_alibaba(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let site = t.key("REGION")
+    let china = site.contains("aliyun.com")
+    let (place, goods): (str, str) = if china { ("cn-beijing", "sfm_codingplan_public_cn") } else { ("ap-southeast-1", "sfm_codingplan_public_intl") }
+    let k = t.key("ALIBABA_CODING_PLAN_API_KEY")
+    let v = t.post("$site/data/api.json?action=zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanInstanceInfoV2&product=broadscope-bailian&api=queryCodingPlanInstanceInfoV2&currentRegionId=$place",
+        "${bearer(k)}\nx-api-key: $k\nX-DashScope-API-Key: $k\nOrigin: $site\nReferer: $site/",
+        "{\"queryCodingPlanInstanceInfoRequest\":{\"commodityCode\":\"$goods\"}}")?
+    let .Some(all) = holder(v, "codingPlanInstanceInfos") else {
+        if v.encode().contains("ConsoleNeedLogin") { fail said("Alibaba refused this key, or only shows this plan in its console.") }
+        fail said_or_signed_out(first_text(v, ["message", "status_msg"]))
+    }
+    let plans = members(all, "codingPlanInstanceInfos")
+    if plans.is_empty() { fail said("There is no Coding Plan behind this key.") }
+    let k: u64 = 0
+    for i in 0..plans.len() { let s = std.text.upper(text(plans[i], "status")); if s == "VALID" || s == "ACTIVE" { k = i; break } }
+    let r = Reading { plan: first_text(plans[k], ["planName", "instanceName"]) }
+    let names: [str; 3] = ["5-hour", "Weekly", "Monthly"]
+    let parts: [str; 3] = ["per5Hour", "perWeek", "perBillMonth"]
+    let long: [i64; 3] = [5 * HOUR, WEEK, 30 * DAY]
+    for i in 0..3u64 {
+        let at: str = "codingPlanQuotaInfo.${parts[i]}"
+        r.part(names[i], num(plans[k], "${at}UsedQuota") ?? 0.0, num(plans[k], "${at}TotalQuota") ?? 0.0, "requests", moment(plans[k], "${at}QuotaNextRefreshTime"), long[i])
+    }
+    r
+}
+
+/// Amp tells it in sentences.
+fn ask_amp(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.post("https://ampcode.com/api/internal?userDisplayBalanceInfo", bearer(t.key("AMP_API_KEY")), "{\"method\":\"userDisplayBalanceInfo\",\"params\":{}}")?
+    if no(v, "ok") { fail if text(v, "error.code") == "auth-required" { signed_out() } else { said(text(v, "error.message")) } }
+    let r = Reading {}
+    for raw in uncoloured(text(v, "result.displayText")).replace("*", "").lines() {
+        let line = raw.trim().clone()
+        if line.contains(" Tier:") {
+            r.plan = before_mark(after_mark(line, "Amp "), " Tier:")
+            let dates = after_mark(line, "period ")
+            let (from, to): (i64, i64) = if dates.len() >= 24 { (instant(dates[0..10]), instant(after_mark(dates, " to ")[0..10])) } else { (0, 0) }
+            let agent = numbers(before_mark(after_mark(line, "agent usage"), "remaining"))
+            if agent.len() >= 2 { r.budget("Agent", agent[1] - agent[0], agent[1], "USD", to, to - from) }
+            let orb = numbers(before_mark(after_mark(line, "orb usage"), "remaining"))
+            if orb.len() >= 2 && orb[1] > 0.0 { r.limits.push(Limit { span: .Other, about: "Orb", used: (orb[1] - orb[0]) * 100.0 / orb[1], resets: to, long: to - from, said: "${amount(orb[1] - orb[0])} / ${amount(orb[1])} hours" }) }
+        } else if line.starts_with("Amp Free:") {
+            if r.plan.is_empty() { r.plan = "Amp Free" }
+            let n = numbers(before_mark(line, "remaining"))
+            if n.len() == 1 && line.contains("%") {
+                // It starts again at 20:00 in New York, which summer time moves.
+                let summer = date_of(t.now).month.to_u64() >= 4 && date_of(t.now).month.to_u64() <= 10
+                let shift: i64 = if summer { 0 } else { HOUR }
+                r.limits.push(Limit { span: .Day, about: "Amp Free", used: 100.0 - n[0], resets: next_day(t.now - shift) + shift, long: DAY })
+            } else if n.len() == 2 { r.budget("Amp Free", n[1] - n[0], n[1], "USD", 0, 0) }
+        } else if line.starts_with("Individual credits:") || line.starts_with("Workspace ") {
+            let n = numbers(after_mark(line, ": $$"))
+            if n.len() > 0 { r.cash(if line.starts_with("W") { before_mark(line, ":") } else { "Balance" }, .Some(n[0]), "USD") }
+        }
+    }
+    r
+}
+
+/// Without the colours of a terminal.
+fn uncoloured(s: str) -> str {
+    let parts = s.split("\u{1b}[")
+    let out = parts[0].clone()
+    for i in 1..parts.len() { out.push(after_mark(parts[i], "m")) }
+    out
+}
+
+fn ask_augment(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = cookie(t.key("COOKIE"), "")
+    let v = t.get("https://app.augmentcode.com/api/credits", heads)?
+    let .Some(used) = num(v, "usageUnitsConsumedThisBillingCycle") else { fail strange() }
+    let of = num(v, "usageUnitsAvailable") ?? 0.0
+    if of <= 0.0 { of = used + (num(v, "usageUnitsRemaining") ?? 0.0) }
+    let plan = t.maybe("https://app.augmentcode.com/api/subscription", heads)
+    let r = Reading { plan: text(plan, "planName") }
+    let resets = moment(plan, "billingPeriodEnd")
+    r.part("Credits", used, of, "credits", resets, month_before(resets))
+    r
+}
+
+fn ask_chatbox(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.chatboxai.app/api/license/detail/realtime", "Authorization: ${t.key("CHATBOX_LICENSE_KEY")}\nCache-Control: no-store")?
+    let .Some(_) = seek(v, "data") else { fail said_or_signed_out(first_text(v, ["error.message", "error", "message"])) }
+    let r = Reading { plan: text(v, "data.name") }
+    let ends = moment(v, "data.token_expire_time")
+    if ends == 0 { ends = moment(v, "data.expires_at") }
+    let resets = moment(v, "data.token_next_refresh_time")
+    if resets < t.now || (ends > 0 && resets > ends) { resets = 0 }
+    let status = text(v, "data.status")
+    let live = (status.is_empty() || status == "active") && (ends == 0 || ends > t.now)
+    let planned = false
+    let won: f64 = 0.0
+    let won_of: f64 = 0.0
+    for d in members(v, "data.unified_token_usage_details") {
+        let (used, of) = (num(d, "token_usage") ?? 0.0, num(d, "token_limit") ?? 0.0)
+        if text(d, "type") == "plan" {
+            planned = true
+            if live { r.part("Plan", used, of, "tokens", resets, 0) }
+        } else if !(moment(d, "expires_at") > 0 && moment(d, "expires_at") < t.now) { won += used; won_of += of }
+    }
+    if !planned { r.part("Quota", num(v, "data.unified_token_usage") ?? 0.0, num(v, "data.unified_token_limit") ?? 0.0, "tokens", 0, 0) }
+    if num(v, "data.aggregated_reward_details.token_limit") is .Some(of) { won = num(v, "data.aggregated_reward_details.token_usage") ?? 0.0; won_of = of }
+    r.part("Credits", won, won_of, "tokens", 0, 0)
+    r.part("Top-up", num(v, "data.expansion_pack_usage") ?? 0.0, num(v, "data.expansion_pack_limit") ?? 0.0, "tokens", 0, 0)
+    r.part("Images", num(v, "data.image_used_count") ?? 0.0, num(v, "data.image_total_quota") ?? 0.0, "images", 0, 0)
+    r
+}
+
+fn ask_chutes(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("CHUTES_API_KEY"))
+    let v = t.get("https://api.chutes.ai/users/me/subscription_usage", heads)?
+    if seek(v, "data") is .Some(d) { v = d.to_owned() }
+    let r = Reading { plan: first_text(v, ["plan", "plan_name", "tier"]) }
+    if no(v, "subscription") || no(v, "active") { r.plan = "No subscription" }
+    let found = chutes_window(v, "four_hour", "4-hour", 4 * HOUR, mut r) || chutes_window(v, "rolling", "4-hour", 4 * HOUR, mut r)
+    if chutes_window(v, "monthly", "Monthly", 30 * DAY, mut r) && found { return r }
+    // Without a plan there is a quota for each model, or for all of them.
+    let quotas = t.maybe("https://api.chutes.ai/users/me/quotas", heads)
+    let shown: u64 = 0
+    for all in [true, false] {
+        for q in members(quotas, if seek(quotas, "quotas") is .Some(_) { "quotas" } else if seek(quotas, "data") is .Some(_) { "data" } else { "" }) {
+            let id = text(q, "chute_id")
+            if shown == 2 || (id == "*") != all { continue }
+            let u = t.maybe("https://api.chutes.ai/users/me/quota_usage/${escaped(id)}", heads)
+            for at in ["", "data.", "result."] {
+                if num(u, "${at}quota") is .Some(of) { r.part(if all { "Quota" } else { id }, num(u, "${at}used") ?? 0.0, of, "", 0, 0); shown += 1; break }
+            }
+        }
+    }
+    r
+}
+
+fn chutes_window(v: std.json.Value, at: str, name: str, long: i64, mut r: Reading) -> bool {
+    let of = num(v, "$at.cap") ?? num(v, "$at.limit") ?? 0.0
+    if of <= 0.0 { return false }
+    let used = num(v, "$at.usage") ?? num(v, "$at.used") ?? (of - (num(v, "$at.remaining") ?? of))
+    let resets = moment(v, "$at.reset_at")
+    if resets == 0 { resets = moment(v, "$at.resets_at") }
+    r.part(name, used, of, "", resets, long)
+    true
+}
+
+fn ask_clinepass(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let a = t.raw("GET", "https://api.cline.bot/api/v1/users/me/plan/usage-limits", bearer(t.key("CLINE_API_KEY")), "")
+    if a.status == 404 { fail said("There is no ClinePass on this account.") }
+    let v = opened(a)?
+    let r = Reading {}
+    for l in members(v, "data.limits") {
+        let long: i64 = match text(l, "type") { "five_hour" => 5 * HOUR, "weekly" => WEEK, "monthly" => 30 * DAY, _ => 0 }
+        if long > 0 && num(l, "percentUsed") is .Some(used) { r.limit("", used, moment(l, "resetsAt"), long) }
+    }
+    if r.limits.is_empty() { fail said("There is no ClinePass on this account.") }
+    r
+}
+
+fn ask_commandcode(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("COMMAND_CODE_API_KEY"))
+    let v = t.get("https://api.commandcode.ai/alpha/billing/credits", heads)?
+    let .Some(left) = num(v, "credits.monthlyCredits") else { fail strange() }
+    let plan = t.maybe("https://api.commandcode.ai/alpha/billing/subscriptions", heads)
+    let id = text(plan, "data.planId")
+    let (name, dollars): (str, f64) = match id {
+        "individual-go" | "individual-go-v1" => ("Go", 10.0)
+        "individual-goat" => ("GOAT", 70.0)
+        "individual-pro" => ("Pro", 30.0)
+        "individual-pro-v1" => ("Pro", 80.0)
+        "individual-max" => ("Max", 150.0)
+        "individual-ultra" => ("Ultra", 300.0)
+        _ => (title(id), 0.0)
+    }
+    let r = Reading { plan: name }
+    let at: str = if seek(v, "windowLimits") is .Some(_) { "windowLimits" } else { "credits.windowLimits" }
+    let five = num(v, "$at.fiveHour.cap") ?? 0.0
+    if five > 0.0 { r.limit("", (num(v, "$at.fiveHour.used") ?? 0.0) * 100.0 / five, moment(v, "$at.fiveHour.resetAt"), 5 * HOUR) }
+    let week = num(v, "$at.weekly.cap") ?? 0.0
+    if week > 0.0 { r.limit("", (num(v, "$at.weekly.used") ?? 0.0) * 100.0 / week, moment(v, "$at.weekly.resetAt"), WEEK) }
+    let given = num(v, "credits.monthlyCreditsGranted") ?? 0.0
+    if given <= 0.0 { given = dollars }
+    r.budget("Monthly", given - left, given, "USD", moment(plan, "data.currentPeriodEnd"), 30 * DAY)
+    r.cash("Left this month", .Some(left), "USD")
+    if (num(v, "credits.purchasedCredits") ?? 0.0) > 0.0 { r.cash("Bought", num(v, "credits.purchasedCredits"), "USD") }
+    r
+}
+
+fn ask_devin(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let org = t.key("DEVIN_ORGANIZATION")
+    let token = bearer(t.key("DEVIN_BEARER_TOKEN"))
+    let known = org.starts_with("org-") || org.starts_with("org_")
+    let v = if known { t.get("https://app.devin.ai/api/$org/billing/quota/usage", "$token\nx-cog-org-id: $org")? }
+        else { t.get("https://app.devin.ai/api/org/${escaped(org)}/billing/quota/usage", token)? }
+    let r = Reading { plan: first_text(v, ["plan_name", "plan"]) }
+    // Below 1 it is a share, from 1 up a percentage.
+    if num(v, "daily_percentage") is .Some(n) { if !yes(v, "hide_daily_quota") { r.limit("", if n < 1.0 { n * 100.0 } else { n }, moment(v, "daily_reset_at"), DAY) } }
+    if num(v, "weekly_percentage") is .Some(n) { r.limit("", if n < 1.0 { n * 100.0 } else { n }, moment(v, "weekly_reset_at"), WEEK) }
+    let extra = num(v, "overage_balance") ?? ((num(v, "overage_balance_cents") ?? -100.0) / 100.0)
+    if extra >= 0.0 { r.cash("Balance", .Some(extra), "USD") }
+    r
+}
+
+fn ask_devpass(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.llmgateway.io/v1/key", bearer(t.key("DEVPASS_API_KEY")))?
+    let plan = text(v, "data.devPlan")
+    let on = !plan.is_empty() && plan != "none"
+    let r = Reading { plan: if on { title(plan) } else { "Pay as you go" } }
+    if on {
+        r.budget("Plan credits", num(v, "data.devPlanCreditsUsed") ?? 0.0, num(v, "data.devPlanCreditsLimit") ?? 0.0, "USD", 0, 0)
+        r.budget("Premium", num(v, "data.devPlanPremiumCreditsUsed") ?? 0.0, num(v, "data.devPlanPremiumWeeklyLimit") ?? 0.0, "USD", moment(v, "data.devPlanPremiumWeekResetsAt"), WEEK)
+    }
+    r.budget("Key limit", num(v, "data.usage") ?? 0.0, num(v, "data.limit") ?? 0.0, "USD", 0, 0)
+    r.cash("Spent by this key", num(v, "data.usage"), "USD")
+    r
+}
+
+/// It only tells its limit in the headers of an answer, so one word has to be asked.
+fn ask_doubao(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let a = t.raw("POST", "https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions", bearer(t.key("ARK_API_KEY")),
+        "{\"model\":\"ark-code-latest\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+    let of = numbers(header(a, "x-ratelimit-limit-requests"))
+    let left = numbers(header(a, "x-ratelimit-remaining-requests"))
+    if of.is_empty() || of[0] <= 0.0 {
+        let _ = opened(a)?
+        fail said("The key works, but the service does not tell its limit.")
+    }
+    if left.is_empty() && a.status != 429 { fail said("The key works, but the service does not tell its limit.") }
+    let r = Reading {}
+    let n: f64 = if left.is_empty() { 0.0 } else { left[0] }
+    r.part("Requests", of[0] - n, of[0], "requests", soon(header(a, "x-ratelimit-reset-requests"), t.now), 0)
+    r
+}
+
+fn header(a: mac.Answer, name: str) -> str {
+    for l in a.heads.lines() { if std.text.lower(l).starts_with("$name: ") { return l[name.len() + 2..l.len()].trim().clone() } }
+    ""
+}
+
+/// A number of seconds, "1h2m3s" or a date, as a moment.
+fn soon(s: str, now: i64) -> i64 {
+    if s.is_empty() { return 0 }
+    if s.contains("T") { return instant(s) }
+    if (try std.num.parse_f64(s)).ok() is .Some(n) { return now + n.to_i64() }
+    now + period_of(s)
+}
+
+/// "1h30m", "5h", "1d", "1w" or "1M" in seconds, 0 when it is something else.
+fn period_of(s: str) -> i64 {
+    let all: i64 = 0
+    let n: i64 = 0
+    let b = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] >= 48 && b[i] <= 57 { n = n * 10 + (b[i] - 48).to_i64(); i += 1; continue }
+        let milli = b[i] == 109 && i + 1 < b.len() && b[i + 1] == 115
+        let unit: i64 = if milli { 0 } else { match b[i] { 115 => 1, 109 => 60, 104 => HOUR, 100 => DAY, 119 => WEEK, 77 => 30 * DAY, 81 => 91 * DAY, 89 => 365 * DAY, _ => 0 } }
+        all += n * unit
+        n = 0
+        i += if milli { 2 } else { 1 }
+    }
+    all
+}
+
+fn ask_factory(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = "${bearer(t.key("FACTORY_API_KEY"))}\nOrigin: https://app.factory.ai\nReferer: https://app.factory.ai/\nx-factory-client: web-app"
+    let v = t.get("https://api.factory.ai/api/billing/limits", heads)?
+    let me = t.maybe("https://api.factory.ai/api/app/auth/me", heads)
+    let r = Reading {}
+    let paths: [str; 4] = ["standard.fiveHour", "standard.weekly", "standard.monthly", "core.weekly"]
+    let long: [i64; 4] = [5 * HOUR, WEEK, 30 * DAY, WEEK]
+    for i in 0..4u64 {
+        let at: str = "limits.${paths[i]}"
+        if yes(v, "$at.unlimited") { continue }
+        let .Some(used) = num(v, "$at.usedPercent") else { continue }
+        let resets = moment(v, "$at.windowEnd")
+        // Its window is over, and nothing was used since.
+        if resets > 0 && resets <= t.now { r.limit("Core", 0.0, 0, long[i]) } else { r.limit("Core", used, resets, long[i]) }
+    }
+    if r.limits.is_empty() {
+        let id = text(me, "userProfile.id")
+        let who = if id.is_empty() { "" } else { "&userId=${escaped(id)}" }
+        let old = t.maybe("https://api.factory.ai/api/organization/subscription/usage?useCache=true$who", heads)
+        for name in ["standard", "premium"] {
+            r.part(title(name), num(old, "usage.$name.userTokens") ?? 0.0, num(old, "usage.$name.totalAllowance") ?? 0.0, "tokens", moment(old, "usage.endDate"), 30 * DAY)
+        }
+        if r.limits.is_empty() { fail said("There is no plan with limits behind this key.") }
+    }
+    r.plan = first_text(me, ["organization.subscription.orbSubscription.plan.name"])
+    if r.plan.is_empty() { r.plan = title(text(me, "organization.subscription.factoryTier")) }
+    if num(v, "extraUsageBalanceCents") is .Some(n) { r.cash("Balance", .Some(n / 100.0), "USD") }
+    r
+}
+
+fn ask_gemini(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("GEMINI_ACCESS_TOKEN"))
+    let site = "https://cloudcode-pa.googleapis.com/v1internal"
+    let me = t.post("$site:loadCodeAssist", heads, "{\"metadata\":{\"ideType\":\"GEMINI_CLI\",\"pluginType\":\"GEMINI\"}}")?
+    let project = first_text(me, ["cloudaicompanionProject.id", "cloudaicompanionProject"])
+    let v = t.post("$site:retrieveUserQuota", heads, if project.is_empty() { "{}" } else { "{\"project\":${std.json.encode(project)}}" })?
+    let r = Reading { plan: text(me, "paidTier.name") }
+    if r.plan.is_empty() { r.plan = match text(me, "currentTier.id") { "free-tier" => "Free", "standard-tier" => "Paid", "legacy-tier" => "Legacy", _ => "" } }
+    let names: [str; 3] = ["Pro", "Flash", "Flash Lite"]
+    // The one of a family that has the least left speaks for it.
+    for i in 0..3u64 {
+        let (left, resets): (f64, i64) = (2.0, 0)
+        for b in members(v, "buckets") {
+            let id = text(b, "modelId")
+            let kind: u64 = if id.contains("flash-lite") { 2 } else if id.contains("flash") { 1 } else if id.contains("pro") { 0 } else { 9 }
+            let .Some(n) = num(b, "remainingFraction") else { continue }
+            if kind == i && n < left { left = n; resets = moment(b, "resetTime") }
+        }
+        if left <= 1.0 { r.limits.push(Limit { span: .Day, about: names[i].clone(), used: (1.0 - left) * 100.0, resets, long: DAY }) }
+    }
+    if r.limits.is_empty() { fail said("Google gives no limit for this account.") }
+    r
+}
+
+fn ask_gitkraken(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.gitkraken.dev/v1/ai-tasks/usage", "${bearer(t.key("GITKRAKEN_API_TOKEN"))}\nClient-Name: Ichor\nClient-Version: $VERSION")?
+    let .Some(used) = num(v, "data.used") else { fail said_or_signed_out(first_text(v, ["error.message", "error"])) }
+    let r = Reading {}
+    let of = num(v, "data.limit") ?? 0.0
+    let resets = moment(v, "data.resetsOn")
+    r.part("Personal", used, of, "credits", resets, WEEK)
+    if of < 0.0 { r.note("Used", "${amount(used)} credits, no limit") }
+    r.part("Shared", num(v, "data.organization.used") ?? 0.0, num(v, "data.organization.limit") ?? 0.0, "credits", resets, WEEK)
+    if r.limits.is_empty() && r.notes.is_empty() { r.note("Used", "${amount(used)} credits") }
+    r
+}
+
+fn ask_grok(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://cli-chat-proxy.grok.com/v1/billing?format=credits", "${bearer(t.key("GROK_OAUTH_TOKEN"))}\nx-xai-token-auth: xai-grok-cli")?
+    let r = Reading { plan: first_text(v, ["config.subscriptionTier", "subscriptionTier"]) }
+    let (from, to) = (moment(v, "config.currentPeriod.start"), moment(v, "config.currentPeriod.end"))
+    if to == 0 { from = moment(v, "config.billingPeriodStart"); to = moment(v, "config.billingPeriodEnd") }
+    let long: i64 = if from > 0 && to > from { to - from } else { 0 }
+    if num(v, "config.creditUsagePercent") is .Some(used) { r.limit("Credits", used, to, long) }
+    r.budget("On demand", (num(v, "config.onDemandUsed.val") ?? 0.0) / 100.0, (num(v, "config.onDemandCap.val") ?? 0.0) / 100.0, "USD", to, long)
+    if num(v, "config.prepaidBalance.val") is .Some(n) { r.cash("Balance", .Some(n / 100.0), "USD") }
+    r
+}
+
+fn ask_helmcode(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let api = t.key("SITE")
+    let heads = "${cookie(t.key("COOKIE"), "")}\nOrigin: ${api.replace("cloud-api.", "cloud.")}\nReferer: ${api.replace("cloud-api.", "cloud.")}/dashboard"
+    let a = t.raw("GET", "$api/api/usage/credits", heads, "")
+    if a.status >= 300 && a.status < 400 { fail signed_out() }
+    let v = if a.status == 404 { nothing() } else { opened(a)? }
+    let r = Reading {}
+    if yes(v, "enabled") {
+        let (from, to) = (moment(v, "periodStart"), moment(v, "periodEnd"))
+        r.part("Credits", num(v, "usedCredits") ?? 0.0, num(v, "allowanceCredits") ?? 0.0, "credits", to, if from > 0 && to > from { to - from } else { 0 })
+        if num(v, "packCredits") is .Some(n) { r.note("Top-up", "${amount(n)} credits") }
+        if yes(v, "frozen") { r.note("Status", "Paused") }
+        return r
+    }
+    let q = t.get("$api/api/usage/quota", heads)?
+    let premium = yes(t.maybe("$api/api/billing", heads), "subscription.premium")
+    let rows: Vec<Limit> = []
+    for m in members(q, "models") {
+        let of = num(m, "cap") ?? 0.0
+        let hours = num(m, "windowHours") ?? 0.0
+        if of <= 0.0 || (hours > 0.0 && !premium) { continue }
+        let used = num(m, "tokensUsed") ?? 0.0
+        let to = moment(m, "periodEnd")
+        if to == 0 && moment(q, "periodStart") > 0 { to = next_month(moment(q, "periodStart")) }
+        rows.push(Limit { span: .Other, about: text(m, "model"), used: used * 100.0 / of, resets: to, long: hours.to_i64() * HOUR, said: "${amount(used)} / ${amount(of)} tokens" })
+    }
+    rows.sort_by { a, b => if a.used > b.used { .Less } else if a.used < b.used { .Greater } else { .Equal } }
+    for i in 0..std.num.min<u64>(rows.len(), 4) { r.limits.push(rows[i].clone()) }
+    if num(t.maybe("$api/api/billing/credits", heads), "balanceMicros") is .Some(n) { r.cash("Balance", .Some(std.num.max<f64>(n, 0.0) / 1000000.0), "EUR") }
+    r
+}
+
+fn ask_ibmbob(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = "Authorization: Apikey ${t.key("BOBSHELL_API_KEY")}"
+    let v = t.get("https://api.us-east.bob.ibm.com/admin/v1/profile", heads)?
+    let r = Reading {}
+    let (used, of, resets): (f64, f64, i64) = (0.0, 0.0, 0)
+    let (free, teams) = (false, false)
+    for one in members(v, "instances") {
+        let who = text(one, "user_id")
+        if who.is_empty() { continue }
+        let plan = text(one, "plan_name")
+        if !plan.is_empty() && !r.plan.contains(plan) { r.plan = if r.plan.is_empty() { plan } else { "${r.plan}, $plan" } }
+        let back = moment(one, "refresh_at")
+        if back > 0 && (resets == 0 || back < resets) { resets = back }
+        // The key only goes to the two places they have.
+        let place: str = if text(one, "region_domain").contains("eu-de") { "eu-de" } else { "us-east" }
+        for team in members(one, "teams") {
+            let id = text(team, "id")
+            let u = t.get("https://api.$place.bob.ibm.com/admin/v1/teams/${escaped(id)}/users/${escaped(who)}", "$heads\nx-instance-id: ${text(one, "instance_id")}\nx-team-id: $id")?
+            teams = true
+            used += num(u, "usage") ?? 0.0
+            let cap = num(u, "budget_limit") ?? num(team, "budget_limit") ?? -1.0
+            if cap < 0.0 { free = true } else { of += cap }
+        }
+    }
+    if !teams { fail said("There is no subscription behind this key.") }
+    if free || of <= 0.0 { r.note("Used", "${amount(used)} Bobcoins") } else { r.part("Bobcoins", used, of, "Bobcoins", resets, 30 * DAY) }
+    r
+}
+
+fn ask_kilo(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://app.kilo.ai/api/trpc/user.getCreditBlocks,kiloPass.getState?batch=1&input=${escaped("{\"0\":{\"json\":null},\"1\":{\"json\":null}}")}", bearer(t.key("KILO_API_KEY")))?
+    let r = Reading {}
+    if seek(v, "0.error") is .Some(e) {
+        let s = e.encode()
+        fail if s.contains("UNAUTHORIZED") || s.contains("FORBIDDEN") { signed_out() } else { strange() }
+    }
+    let at: str = if seek(v, "0.result.data.json") is .Some(_) { "result.data.json" } else { "result.data" }
+    let given = total_of(v, "0.$at.creditBlocks", "amount_mUsd") / 1000000.0
+    let left = total_of(v, "0.$at.creditBlocks", "balance_mUsd") / 1000000.0
+    r.budget("Credits", given - left, given, "USD", 0, 0)
+    let pass: str = "1.$at.subscription"
+    let of = (num(v, "$pass.currentPeriodBaseCreditsUsd") ?? 0.0) + (num(v, "$pass.currentPeriodBonusCreditsUsd") ?? 0.0)
+    let resets = moment(v, "$pass.nextBillingAt")
+    if resets == 0 { resets = moment(v, "$pass.nextRenewalAt") }
+    r.budget("Kilo Pass", num(v, "$pass.currentPeriodUsageUsd") ?? 0.0, of, "USD", resets, 30 * DAY)
+    let tier = text(v, "$pass.tier")
+    r.plan = match tier { "tier_19" => "Starter", "tier_49" => "Pro", "tier_199" => "Expert", _ => title(tier) }
+    r.cash("Balance", .Some(if given > 0.0 { left } else { (num(v, "0.$at.totalBalance_mUsd") ?? 0.0) / 1000000.0 }), "USD")
+    r
+}
+
+fn ask_kimi(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("${t.key("REGION")}/coding/v1/usages", bearer(t.key("KIMI_CODE_API_KEY")))?
+    let r = Reading {}
+    let level = text(v, "user.membership.level")
+    r.plan = match level {
+        "LEVEL_FREE" => "Adagio", "LEVEL_TRIAL" => "Andante", "LEVEL_BASIC" => "Moderato", "LEVEL_INTERMEDIATE" => "Allegretto", "LEVEL_ADVANCED" => "Allegro"
+        "LEVEL_UNSPECIFIED" => "", _ => title(level)
+    }
+    kimi_window(v, "usages.limit_5h", "limits.0.detail", 5 * HOUR, mut r)
+    kimi_window(v, "usages.limit_7d", "usage", WEEK, mut r)
+    kimi_window(v, "usages.limit_month_total", "none", 30 * DAY, mut r)
+    if r.limits.is_empty() { fail strange() }
+    r
+}
+
+/// Some accounts have a share, some a count, and some both: the share may then lag behind.
+fn kimi_window(v: std.json.Value, share: str, counted: str, long: i64, mut r: Reading) {
+    let of = num(v, "$counted.limit") ?? 0.0
+    let count: f64 = if of > 0.0 { (num(v, "$counted.used") ?? (of - (num(v, "$counted.remaining") ?? of))) * 100.0 / of } else { -1.0 }
+    let back: i64 = 0
+    for name in ["resetTime", "reset_time", "resetAt"] { if back == 0 { back = moment(v, "$counted.$name") } }
+    if num(v, "$share.used_ratio") is .Some(n) {
+        let resets = moment(v, "$share.reset_time")
+        let same = resets - back <= 2 && back - resets <= 2
+        r.limit("", if same { std.num.max<f64>(n * 100.0, count) } else { n * 100.0 }, resets, long)
+    } else if count >= 0.0 { r.limit("", count, back, long) }
+}
+
+fn ask_manus(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let pasted = t.key("COOKIE")
+    let token = crumb(pasted, "session_id")
+    if token.is_empty() { if pasted.contains("=") { fail said("This cookie has no session_id.") } else { token = pasted } }
+    let a = t.raw("POST", "https://api.manus.im/user.v1.UserService/GetAvailableCredits", "${bearer(token)}\nConnect-Protocol-Version: 1\nOrigin: https://manus.im\nReferer: https://manus.im/\n$BROWSER", "{}")
+    if a.body.trim().starts_with("<") { fail signed_out() }
+    let v = opened(a)?
+    if seek(v, "data") is .Some(d) { v = d.to_owned() }
+    let .Some(left) = num(v, "totalCredits") else { fail strange() }
+    let r = Reading {}
+    let day = num(v, "maxRefreshCredits") ?? 0.0
+    r.part("Daily refresh", day - (num(v, "refreshCredits") ?? 0.0), day, "credits", moment(v, "nextRefreshTime"), DAY)
+    let month = num(v, "proMonthlyCredits") ?? 0.0
+    r.part("Monthly credits", month - (num(v, "periodicCredits") ?? 0.0), month, "credits", 0, 30 * DAY)
+    r.note("Left", "${amount(left)} credits")
+    if (num(v, "freeCredits") ?? 0.0) > 0.0 { r.note("Free", "${amount(num(v, "freeCredits") ?? 0.0)} credits") }
+    r
+}
+
+fn ask_mimo(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("${t.key("REGION")}/v1/platform/token_plan", bearer(t.key("MIMO_API_KEY")))?
+    let r = Reading { plan: title(text(v, "plan_code")) }
+    let (from, to) = (moment(v, "period.start_at"), moment(v, "period.end_at"))
+    r.part("Credits", num(v, "quota.used_credits") ?? 0.0, num(v, "quota.total_credits") ?? 0.0, "credits", to, if from > 0 && to > from { to - from } else { 0 })
+    if r.limits.is_empty() { fail said("There is no Token Plan under way.") }
+    r
+}
+
+fn ask_minimax(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let (site, heads) = (t.key("REGION"), bearer(t.key("MINIMAX_CODING_API_KEY")))
+    let a = t.raw("GET", "$site/v1/token_plan/remains", heads, "")
+    // Where it was before.
+    if a.status == 302 || a.status == 404 || a.status == 405 { a = t.raw("GET", "$site/v1/api/openplatform/coding_plan/remains", heads, "") }
+    let v = opened(a)?
+    let code = num(v, "base_resp.status_code") ?? 0.0
+    if code == 1004.0 || code == 2049.0 { fail signed_out() }
+    if code != 0.0 { fail said_or_signed_out(text(v, "base_resp.status_msg")) }
+    if seek(v, "data.model_remains") is .Some(_) { if seek(v, "data") is .Some(d) { v = d.to_owned() } }
+    let r = Reading { plan: first_text(v, ["current_subscribe_title", "plan_name"]) }
+    for m in members(v, "model_remains") {
+        let name = text(m, "model_name")
+        let words = name == "general" || name.starts_with("MiniMax-M")
+        let (from, to) = (moment(m, "start_time"), moment(m, "end_time"))
+        if minimax_used(m, "interval") is .Some(used) {
+            if words { r.limit("", used, to, 5 * HOUR) } else { r.limits.push(Limit { span: .Other, about: title(name), used, resets: to, long: to - from }) }
+        }
+        if words { if minimax_used(m, "weekly") is .Some(used) { r.limit("", used, moment(m, "weekly_end_time"), WEEK) } }
+    }
+    if num(v, "points_balance") is .Some(n) { r.note("Points", amount(n)) }
+    if r.limits.is_empty() { fail said("There is no Token Plan behind this key.") }
+    r
+}
+
+/// Its counts are told to be what is used, and hold what is left.
+fn minimax_used(m: std.json.Value, which: str) -> Option<f64> {
+    if num(m, "current_${which}_status") is .Some(s) { if s == 3.0 { return .None } }
+    if num(m, "current_${which}_remaining_percent") is .Some(left) { return .Some(100.0 - left) }
+    let of = num(m, "current_${which}_total_count") ?? 0.0
+    if of <= 0.0 { return .None }
+    .Some((of - (num(m, "current_${which}_usage_count") ?? of)) * 100.0 / of)
+}
+
+fn ask_ollama(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://ollama.com/api/balance", bearer(t.key("OLLAMA_API_KEY")))?
+    let r = Reading {}
+    if num(v, "included.session.remaining_percent") is .Some(left) { r.limit("", 100.0 - left, moment(v, "included.session.resets_at"), 5 * HOUR) }
+    if num(v, "included.weekly.remaining_percent") is .Some(left) { r.limit("", 100.0 - left, moment(v, "included.weekly.resets_at"), WEEK) }
+    if num(v, "included.allowance_usd") is .Some(of) {
+        let to = moment(v, "included.period.until")
+        r.budget("Included", std.num.max<f64>(of - (num(v, "included.balance_usd") ?? of), 0.0), of, "USD", to, month_before(to))
+    }
+    r.cash("Balance", num(v, "purchased.balance_usd"), "USD")
+    r
+}
+
+fn ask_perplexity(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let a = t.raw("GET", "https://www.perplexity.ai/rest/billing/credits?version=2.18&source=default", "${perplexity_cookie(t.key("COOKIE"))}\n${from_site("https://www.perplexity.ai", "/account/usage")}", "")
+    if a.status == 404 { fail said("There are no credits on this account.") }
+    if a.body.trim().starts_with("<") && a.status == 200 { fail signed_out() }
+    let v = opened(a)?
+    let grants: [f64; 3] = [0.0, 0.0, num(v, "current_period_purchased_cents") ?? 0.0]
+    let bought: f64 = 0.0
+    for g in members(v, "credit_grants") {
+        let n = num(g, "amount_cents") ?? 0.0
+        let ends = moment(g, "expires_at_ts")
+        match text(g, "type") {
+            "recurring" => { grants[0] += n }
+            "promotional" => { if ends == 0 || ends > t.now { grants[1] += n } }
+            "purchased" => { bought += n }
+            _ => {}
+        }
+    }
+    grants[2] = std.num.max<f64>(grants[2], bought)
+    let r = Reading { plan: if grants[0] <= 0.0 { "" } else if grants[0] < 5000.0 { "Pro" } else { "Max" } }
+    // What was used comes off the month first, then off what was bought, then off the gifts.
+    let used = num(v, "total_usage_cents") ?? 0.0
+    let names: [str; 3] = ["Credits", "Bonus", "Bought"]
+    for i in [0u64, 2, 1] {
+        let part = std.num.min<f64>(used, grants[i])
+        used -= part
+        r.part(names[i], part, grants[i], "credits", if i == 0 { moment(v, "renewal_date_ts") } else { 0 }, if i == 0 { 30 * DAY } else { 0 })
+    }
+    if num(v, "balance_cents") is .Some(n) { r.cash("Balance", .Some(n / 100.0), "USD") }
+    r
+}
+
+/// Only its session is sent, put back in one piece when it was too long for one cookie.
+fn perplexity_cookie(pasted: str) -> str {
+    let names: [str; 4] = ["__Secure-authjs.session-token", "authjs.session-token", "__Secure-next-auth.session-token", "next-auth.session-token"]
+    for name in names {
+        let one = crumb(pasted, name)
+        for i in 0..8u64 { one.push(crumb(pasted, "$name.$i")) }
+        if !one.is_empty() { return "Cookie: $name=$one" }
+    }
+    cookie(pasted, names[2])
+}
+
+fn ask_qoder(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let site: str = "https://qoder.com"
+    let heads = "${cookie(t.key("COOKIE"), "")}\n${from_site(site, "/account/usage")}\nX-Requested-With: XMLHttpRequest\nBx-V: 2.5.35\nAccept-Language: en-US,en;q=0.9"
+    let v = t.get("$site/api/v2/me/usages/big_model_credits", heads)?
+    let r = Reading {}
+    let used = (num(v, "totalQuota.quotaSummary.usedValue") ?? 0.0) + (num(v, "sharedQuota.quotaSummary.usedValue") ?? 0.0)
+    let of = (num(v, "totalQuota.quotaSummary.limitValue") ?? 0.0) + (num(v, "sharedQuota.quotaSummary.limitValue") ?? 0.0)
+    r.part("Credits", used, of, "credits", moment(v, "nextResetAt"), 0)
+    if of > 0.0 { r.note("Left", "${amount(of - used)} credits"); return r }
+    // Someone of a team, without credits of their own.
+    let team = t.maybe("$site/sash/api/v2/me/usage", heads)
+    if text(team, "displayMode") == "enterprise" {
+        let q = t.maybe("$site/api/v1/me/organization-shared-usages/big_model_credits", heads)
+        let plan = t.maybe("$site/api/v1/me/userplan", heads)
+        let (cap, left) = (num(q, "shared_quota.quota_summary.limit_value") ?? 0.0, num(q, "shared_quota.quota_summary.remaining_value") ?? 0.0)
+        r.part("Shared credits", cap - left, cap, "credits", moment(plan, "next_refresh_date"), 0)
+    } else {
+        let (cap, gone) = (num(team, "qoderUsage.orgResourcePackage.cap") ?? 0.0, num(team, "qoderUsage.orgResourcePackage.used") ?? 0.0)
+        if num(team, "qoderUsage.orgResourcePackage.remaining") is .Some(left) { gone = cap - left }
+        if yes(team, "qoderUsage.isQuotaExceeded") { gone = cap }
+        r.part("Shared credits", gone, cap, "credits", moment(team, "qoderUsage.refreshAt"), 0)
+    }
+    if r.limits.is_empty() { fail said("There are no credits on this account.") }
+    r
+}
+
+fn ask_raycast(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://www.raycast.com/frontend_api/current_user/ai_credits", "${cookie(t.key("COOKIE"), "__raycast_session")}\n${from_site("https://www.raycast.com", "/settings")}")?
+    let tier = text(v, "funding_subscription.tier")
+    let r = Reading { plan: if tier == "pro_plus" { "Pro+" } else { title(tier) } }
+    let of = num(v, "total_balance_credits") ?? 0.0
+    if num(v, "remaining_balance_credits") is .Some(left) {
+        r.part("Credits", std.num.max<f64>(of - left, 0.0), of, "credits", moment(v, "next_credits_at"), 0)
+        r.note("Left", "${amount(left)} credits")
+    }
+    r
+}
+
+fn ask_sakana(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.sakana.ai/v1/usage", bearer(t.key("SAKANA_API_KEY")))?
+    let mode = text(v, "billing_mode")
+    let r = Reading {}
+    r.plan = match mode { "subscription" => "Subscription", "subscription_then_payasyougo" => "Subscription, then pay as you go", "payasyougo" => "Pay as you go", "postpaid_invoice" => "Invoice", _ => "" }
+    if mode.starts_with("subscription") {
+        if num(v, "window_usage.usage_percent") is .Some(n) { r.limit("", n, moment(v, "window_usage.reset_at"), 5 * HOUR) }
+        if num(v, "weekly_usage.usage_percent") is .Some(n) { r.limit("", n, moment(v, "weekly_usage.reset_at"), WEEK) }
+    }
+    if num(v, "pay_as_you_go.available_amount_micro_usd") is .Some(n) { r.cash("Balance", .Some(n / 1000000.0), "USD") }
+    r
+}
+
+fn ask_stepfun(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let site = t.key("REGION")
+    let token = crumb(t.key("STEPFUN_TOKEN"), "Oasis-Token")
+    if token.is_empty() { token = t.key("STEPFUN_TOKEN") }
+    let device: str = ""
+    for one in token.split("...") { if device.is_empty() { device = text(inside_token(one), "device_id") } }
+    let app: str = if site.ends_with(".ai") { "20700" } else { "10300" }
+    let heads = "Cookie: Oasis-Token=$token; Oasis-Webid=$device\noasis-appid: $app\noasis-platform: web\noasis-webid: $device"
+    let at: str = "$site/api/step.openapi.devcenter.Dashboard"
+    let v = t.post("$at/QueryStepPlanRateLimit", heads, "{}")?
+    if (num(v, "status") ?? 0.0) != 1.0 { fail said_or_signed_out(first_text(v, ["message", "desc", "code"])) }
+    let r = Reading { plan: text(t.post("$at/GetStepPlanStatus", heads, "{}") catch { Refusal { .. } => nothing() }, "subscription.name") }
+    let (five, week) = (moment(v, "five_hour_usage_reset_time"), moment(v, "weekly_usage_reset_time"))
+    if five > 0 || week > 0 {
+        r.limit("", (1.0 - (num(v, "five_hour_usage_left_rate") ?? 1.0)) * 100.0, five, 5 * HOUR)
+        r.limit("", (1.0 - (num(v, "weekly_usage_left_rate") ?? 1.0)) * 100.0, week, WEEK)
+        return r
+    }
+    if seek(v, "plan_credit_rate_limit") is .Some(p) { v = p.to_owned() }
+    let of = total_of(v, "credit_buckets", "credit_total")
+    let resets = moment(v, "subscription_credit_reset_time")
+    if of > 0.0 { r.part("Credits", of - total_of(v, "credit_buckets", "credit_residual"), of, "credits", resets, month_before(resets)) }
+    else if num(v, "subscription_credit_left_rate") is .Some(left) { r.limit("Credits", (1.0 - left) * 100.0, resets, month_before(resets)) }
+    r
+}
+
+/// What a token says of itself, in its middle part.
+fn inside_token(token: str) -> std.json.Value {
+    let parts = token.split(".")
+    if parts.len() != 3 { return nothing() }
+    let s = parts[1].replace("-", "+").replace("_", "/")
+    while s.len() % 4 != 0 { s.push("=") }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(s), .Standard) catch { std.Malformed { .. } => return nothing() }
+    parse(std.text.from_utf8_lossy(raw))
+}
+
+fn ask_synthetic(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.synthetic.new/v2/quotas", bearer(t.key("SYNTHETIC_API_KEY")))?
+    let r = Reading {}
+    let newest = seek(v, "planWeeklyLimit") is .Some(_)
+    let of = num(v, "rollingFiveHourLimit.max") ?? 0.0
+    // It comes back bit by bit: this is when the next bit does.
+    if !newest { r.part("", of - (num(v, "rollingFiveHourLimit.remaining") ?? of), of, "requests", moment(v, "rollingFiveHourLimit.nextTickAt"), 5 * HOUR) }
+    let at: str = if newest { "planWeeklyLimit" } else { "weeklyTokenLimit" }
+    let (cap, left) = (numbers(text(v, "$at.maxCredits")), numbers(text(v, "$at.remainingCredits")))
+    if cap.len() > 0 && left.len() > 0 { r.budget("", cap[0] - left[0], cap[0], "USD", moment(v, "$at.nextRegenAt"), WEEK) }
+    else if num(v, "$at.percentRemaining") is .Some(n) { r.limit("", 100.0 - n, moment(v, "$at.nextRegenAt"), WEEK) }
+    r.part("Search", num(v, "search.hourly.requests") ?? 0.0, num(v, "search.hourly.limit") ?? 0.0, "requests", moment(v, "search.hourly.renewsAt"), HOUR)
+    if r.limits.is_empty() { r.part("Requests", num(v, "subscription.requests") ?? 0.0, num(v, "subscription.limit") ?? 0.0, "requests", moment(v, "subscription.renewsAt"), 0) }
+    r
+}
+
+/// Several lines, each a JSON of its own, with the customer deep in one of them.
+fn ask_t3chat(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let asked = escaped("{\"0\":{\"json\":{\"sessionId\":null},\"meta\":{\"values\":{\"sessionId\":[\"undefined\"]}}}}")
+    let a = t.raw("GET", "https://t3.chat/api/trpc/getCustomerData?batch=1&input=$asked",
+        "${cookie(t.key("COOKIE"), "")}\ntrpc-accept: application/jsonl\nx-trpc-source: web-client\nx-trpc-batch: true\n${from_site("https://t3.chat", "/settings/customization")}", "")
+    if a.status == 429 && !header(a, "x-vercel-mitigated").is_empty() { fail said("T3 Chat asks for a browser right now.") }
+    if a.status != 200 { let _ = opened(a)? }
+    for line in a.body.lines() {
+        let v = parse(line)
+        for name in ["usageFourHourPercentage", "usageMonthPercentage"] {
+            let .Some(c) = holder(v, name) else { continue }
+            let r = Reading { plan: title(first_text(c, ["subscription.productName", "subTier"])) }
+            let resets = moment(c, "usageFourHourNextResetAt")
+            if resets == 0 { resets = moment(c, "usageWindowNextResetAt") }
+            r.limit("Base", num(c, "usageFourHourPercentage") ?? 0.0, resets, 4 * HOUR)
+            r.limit("Overage", num(c, "usageMonthPercentage") ?? num(c, "usagePeriodPercentage") ?? 0.0, moment(c, "subscription.currentPeriodEnd"), 0)
+            return r
+        }
+    }
+    fail signed_out()
+}
+
+fn ask_traecn(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = "${cookie(t.key("COOKIE"), "")}\nOrigin: https://www.trae.cn\nReferer: https://www.trae.cn/"
+    let token = text(t.post("https://api.trae.cn/cloudide/api/v3/common/GetUserToken", heads, "{}")?, "Result.Token")
+    if token.is_empty() { fail signed_out() }
+    let v = t.post("https://api.trae.cn/trae/api/v2/pay/user_current_entitlement_list", "$heads\nAuthorization: Cloud-IDE-JWT $token", "{\"require_usage\":true,\"full_data\":true}")?
+    if num(v, "code") is .Some(c) { if c == 1001.0 { fail signed_out() } }
+    if !yes(v, "is_credits_billing") { fail said("This account does not count in credits.") }
+    let r = Reading {}
+    for p in members(v, "user_entitlement_pack_list") {
+        if num(p, "group_type") is .Some(g) { if g == 0.0 && (num(p, "status") ?? 1.0) == 1.0 { r.plan = text(p, "display_desc") } }
+    }
+    let (of, used) = (num(v, "usage_summary.total_amount") ?? 0.0, num(v, "usage_summary.consumed_amount") ?? 0.0)
+    r.part("Credits", used, of, "credits", 0, 0)
+    r.note("Left", "${amount(std.num.max<f64>(of - used, 0.0))} credits")
+    r
+}
+
+fn ask_v0(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("V0_API_KEY"))
+    let scope = t.key("V0_SCOPE")
+    let which = if scope.is_empty() { "" } else { "?scope=${escaped(scope)}" }
+    let v = t.get("https://api.v0.dev/v1/user/billing$which", heads)?
+    let r = Reading {}
+    let own = text(v, "billingType") == "token"
+    let of = num(v, if own { "data.balance.total" } else { "data.limit" }) ?? 0.0
+    if num(v, if own { "data.balance.remaining" } else { "data.remaining" }) is .Some(left) {
+        r.part("Billing", of - left, of, "", moment(v, if own { "data.billingCycle.end" } else { "data.reset" }), 0)
+    }
+    let rate = t.maybe("https://api.v0.dev/v1/rate-limits$which", heads)
+    if num(rate, "remaining") is .Some(left) { r.part("Rate limit", (num(rate, "limit") ?? 0.0) - left, num(rate, "limit") ?? 0.0, "requests", moment(rate, "reset"), 0) }
+    if num(v, "data.onDemand.balance") is .Some(n) { r.note("On demand", amount(n)) }
+    r
+}
+
+fn ask_warp(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let credits: str = "{ requestCreditsGranted requestCreditsRemaining }"
+    let query = "query GetRequestLimitInfo($$requestContext: RequestContext!) { user(requestContext: $$requestContext) { ... on UserOutput { user { requestLimitInfo { requestLimit requestsUsedSinceLastRefresh nextRefreshTime isUnlimited } bonusGrants $credits workspaces { bonusGrantsInfo { grants $credits } } } } } }"
+    // It answers "too often" to those who do not say they are Warp.
+    let v = t.post("https://app.warp.dev/graphql/v2?op=GetRequestLimitInfo",
+        "${bearer(t.key("WARP_API_KEY"))}\nUser-Agent: Warp/1.0\nx-warp-client-id: warp-app\nx-warp-os-category: macOS\nx-warp-os-name: macOS\nx-warp-os-version: 15.0.0",
+        "{\"operationName\":\"GetRequestLimitInfo\",\"variables\":{\"requestContext\":{\"clientContext\":{},\"osContext\":{\"category\":\"macOS\",\"name\":\"macOS\",\"version\":\"15.0.0\"}}},\"query\":${std.json.encode(query)}}")?
+    if count_of(v, "errors") > 0 { fail said_or_signed_out(text(v, "errors.0.message")) }
+    let r = Reading {}
+    let at: str = "data.user.user"
+    if yes(v, "$at.requestLimitInfo.isUnlimited") { r.note("Credits", "No limit") } else {
+        r.part("Credits", num(v, "$at.requestLimitInfo.requestsUsedSinceLastRefresh") ?? 0.0, num(v, "$at.requestLimitInfo.requestLimit") ?? 0.0, "credits", moment(v, "$at.requestLimitInfo.nextRefreshTime"), 0)
+    }
+    let of = total_of(v, "$at.bonusGrants", "requestCreditsGranted")
+    let left = total_of(v, "$at.bonusGrants", "requestCreditsRemaining")
+    for w in members(v, "$at.workspaces") {
+        of += total_of(w, "bonusGrantsInfo.grants", "requestCreditsGranted")
+        left += total_of(w, "bonusGrantsInfo.grants", "requestCreditsRemaining")
+    }
+    r.part("Extra credits", of - left, of, "credits", 0, 0)
+    r
+}
+
+fn ask_xkiro(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.xkiro.com/v1/usage", bearer(t.key("XKIRO_API_KEY")))?
+    let r = Reading { plan: text(v, "plan") }
+    if r.plan.is_empty() { r.plan = "Pay as you go" }
+    if num(v, "free_tokens.limit_per_day") is .Some(of) {
+        let used = num(v, "free_tokens.used_today") ?? 0.0
+        if of > 0.0 { r.part("", used, of, "tokens", next_day(t.now), DAY) } else { r.limit("", 100.0, next_day(t.now), DAY) }
+    }
+    r
+}
+
+fn ask_zai(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let (site, heads) = (t.key("REGION"), bearer(t.key("Z_AI_API_KEY")))
+    let v = t.get("$site/api/monitor/usage/quota/limit", heads)?
+    let r = Reading { plan: title(first_text(v, ["data.level", "data.planName"])) }
+    if site.contains("bigmodel") {
+        let b = t.maybe("https://www.bigmodel.cn/api/biz/account/query-customer-account-report", heads)
+        r.cash("Balance", num(b, "data.availableBalance"), "CNY")
+    }
+    if no(v, "success") || (num(v, "code") ?? 200.0) != 200.0 {
+        let words = text(v, "msg")
+        // A good key without a plan.
+        if words.contains("coding plan") { if r.notes.is_empty() { fail said("There is no Coding Plan behind this key.") } else { return r } }
+        fail said_or_signed_out(words)
+    }
+    for l in members(v, "data.limits") {
+        let kind = text(l, "type")
+        let unit = (num(l, "unit") ?? 0.0).to_i64()
+        let n = (num(l, "number") ?? 1.0).to_i64()
+        let long: i64 = n * (match unit { 1 => DAY, 3 => HOUR, 5 => 60, 6 => WEEK, _ => 0 })
+        let of = num(l, "usage") ?? 0.0
+        let used = num(l, "percentage") ?? 0.0
+        if of > 0.0 { used = std.num.max<f64>(num(l, "currentValue") ?? 0.0, of - (num(l, "remaining") ?? of)) * 100.0 / of }
+        let resets = moment(l, "nextResetTime")
+        if kind == "TIME_LIMIT" { r.limits.push(Limit { span: .Month, about: "MCP", used, resets, long: if unit == 5 && n == 1 { 30 * DAY } else { long } }) }
+        else if kind == "TOKENS_LIMIT" || kind == "CREDIT_LIMIT" { r.limit("Plan", used, if long == 5 * HOUR && resets > t.now + long + 60 { 0 } else { resets }, long) }
+    }
+    r
+}
+
+fn ask_zed(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://cloud.zed.dev/frontend/billing/usage", cookie(t.key("COOKIE"), "zed.session"))?
+    let r = Reading { plan: title(text(v, "plan")) }
+    let at: str = "current_usage.edit_predictions"
+    r.part("Edit predictions", num(v, "$at.used") ?? 0.0, num(v, "$at.limit.limited") ?? num(v, "$at.limit") ?? 0.0, "", 0, 0)
+    let (used, of) = ((num(v, "current_usage.token_spend.spend_in_cents") ?? 0.0) / 100.0, (num(v, "current_usage.token_spend.limit_in_cents") ?? 0.0) / 100.0)
+    if of > 0.0 { r.budget("Tokens", used, of, "USD", 0, 0) } else { r.cash("Spent", .Some(used), "USD") }
+    r
+}

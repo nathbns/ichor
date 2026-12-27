@@ -1,0 +1,126 @@
+/// What is drawn with characters besides the vials: the columns of the spending, filled with the same liquid.
+namespace ichor
+
+/// A sheet of characters, each with what it is made of.
+struct Sheet { wide: u64, high: u64, marks: Vec<u8>, made: Vec<Matter> }
+
+fn Sheet.new(wide: u64, high: u64) -> Sheet {
+    let a = Sheet { wide, high, marks: [], made: [] }
+    for _ in 0..wide * high { a.marks.push(32); a.made.push(.Nothing) }
+    a
+}
+
+fn Sheet.put(mut a: Sheet, x: u64, y: u64, c: u8, m: Matter) {
+    if x >= a.wide || y >= a.high { return }
+    a.marks[y * a.wide + x] = c
+    a.made[y * a.wide + x] = m
+}
+
+fn Sheet.is_free(a: Sheet, x: u64, y: u64) -> bool { x < a.wide && y < a.high && a.marks[y * a.wide + x] == 32 }
+
+/// One line of it, for the tests.
+fn Sheet.line(a: Sheet, y: u64) -> str { std.text.from_utf8_lossy(a.marks[y * a.wide..(y + 1) * a.wide]) }
+
+/// The smallest letters there are: 84 of them go between the margins, 90 from side to side.
+const TINY: f32 = 6.0
+
+/// How wide a letter is, and how tall a line.
+fn cell(mut v: ui.View<Msg>, size: f32) -> (f32, f32) { (v.measure_text("MMMMMMMMMM", ui.Font.sized(size, ART)) / 10.0, size * 1.02) }
+
+/// Shows it in letters of this size. A space has no colour, so it goes with the characters before it.
+fn Sheet.show(a: Sheet, mut v: ui.View<Msg>, key: str, size: f32, l: Liquid, look: Look) {
+    let font = ui.Font.sized(size, ART)
+    let (step, line) = cell(mut v, size)
+    v.col(key, ui.Box { w: .Fixed(step * a.wide.to_f32()), h: .Fixed(line * a.high.to_f32()) }) { mut v =>
+        v.decorative()
+        for y in 0..a.high {
+            v.row_at("line", y, ui.Box { w: .Fill, h: .Fixed(line) }) { mut v =>
+                let some: Vec<u8> = []
+                let now: Matter = .Nothing
+                let runs: u64 = 0
+                for x in 0..a.wide {
+                    let c = a.marks[y * a.wide + x]
+                    let m = a.made[y * a.wide + x]
+                    if c != 32 && m != now {
+                        if some.len() > 0 { run(mut v, runs, some, now, l, font, step, line, look); runs += 1; some.clear() }
+                        now = m
+                    }
+                    some.push(c)
+                }
+                if now != .Nothing { run(mut v, runs, some, now, l, font, step, line, look) }
+            }
+        }
+    }
+}
+
+/// One column of liquid for each number, `each` characters wide, `rise` goes from 0 to 1 as they
+/// fill up. The `chosen` one shines.
+fn chart_sheet(all: Vec<f64>, chosen: u64, each: u64, rows: u64, rise: f64) -> Sheet {
+    let a = Sheet.new(all.len() * each, rows)
+    let most: f64 = 0.01
+    for n in all { most = std.num.max<f64>(most, n) }
+    let wide = if each > 2 { each - 1 } else { each }
+    for i in 0..all.len() {
+        let level = all[i] / most * rows.to_f64() * rise
+        for k in 0..wide {
+            let x = i * each + k
+            let u = (k.to_f64() * 2.0 + 1.0) / wide.to_f64() - 1.0
+            for y in 0..rows {
+                let deep = level - (rows - 1 - y).to_f64()
+                // A column lower than a line is a bar of light alone: its waves would draw a line of dashes.
+                if deep <= 0.0 || level < 1.0 { continue }
+                if deep < 1.0 { a.put(x, y, 126, if i == chosen { .Foam } else { .Mid }); continue }
+                let flow = std.f64.sin(u * 2.6 + i.to_f64() * 1.9 + std.f64.sin(y.to_f64() * 0.8) * 1.7)
+                // Thin ones are dense all over, wide ones are lit like a vial.
+                let b = if each > 3 { lit(u) * 0.5 + 0.34 + flow * 0.13 } else { 0.84 + flow * 0.12 }
+                a.put(x, y, of_ramp(b), if i == chosen { .Bright } else if u <= 0.0 && b > 0.5 { .Mid } else { .Dim })
+            }
+        }
+    }
+    a
+}
+
+/// The column under the mouse, in a chart drawn by `chart` in this place.
+fn chart_here(mut v: ui.View<Msg>, n: u64) -> Option<u64> {
+    let rail = v.scope_id().child("chart").child("bars")
+    for i in 0..n { if v.is_hovered(rail.child("day").index(i).child("action")) { return .Some(i) } }
+    .None
+}
+
+/// A chart of `high` points from side to side. `names` says each column to a screen reader.
+fn chart(mut v: ui.View<Msg>, all: Vec<f64>, names: Vec<str>, lit: u64, high: f32, rise: f64, look: Look, page: Page) {
+    let n = all.len()
+    // 7 days, 13 months, 30 days and 90 days all fill it.
+    let each = std.num.max<u64>(91 / n, 1)
+    let (step, line) = cell(mut v, TINY)
+    let gap = if each > 2 { step } else { 0.0 }
+    let side = (WIDE - step * (n * each).to_f32() + gap) / 2.0
+    let rows = std.num.max<u64>((high / line).to_u64(), 3)
+    let most: f64 = 0.01
+    for one in all { most = std.num.max<f64>(most, one) }
+    v.stack("chart", ui.Box { h: .Fixed(high), pad: ui.Insets { left: side } }) { mut v =>
+        // The ground: a day that cost next to nothing is lost in it.
+        v.col("ground", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("line", ui.Box { w: .Fixed(WIDE - side * 2.0), h: .Fixed(1.0), style: fill(mut v, look.track, 0.0) }) }
+        v.row("bars", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..n {
+                v.stack_at("day", i, ui.Box { w: .Fixed(step * each.to_f32()), h: .Fill }) { mut v =>
+                    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, TEXT) })
+                    v.button_box("action", names[i], .Fill, .Fill, st, .Go(page))
+                    // The light that comes through it, as in the vials.
+                    if all[i] > 0.0 {
+                        let tall = (all[i] / most * rise).to_f32() * line * rows.to_f32()
+                        let alpha: f32 = if i == lit { 0.85 } else { 0.5 }
+                        v.col("behind", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: gap } }) { mut v =>
+                            v.decorative()
+                            v.rect("light", ui.Box { w: .Fill, h: .Fixed(tall), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: look.full.deep.with_alpha(alpha), to: look.full.deep.with_alpha(alpha * 0.8), vertical: true }) }) })
+                        }
+                    }
+                }
+            }
+        }
+        v.col("over", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            v.decorative()
+            chart_sheet(all, lit, each, rows, rise).show(mut v, "sheet", TINY, look.full, look)
+        }
+    }
+}

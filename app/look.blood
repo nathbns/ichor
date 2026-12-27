@@ -1,0 +1,153 @@
+/// The colours, and the few pieces every page is made of.
+namespace ichor
+
+/// OpenMono: a narrow one to read, in three weights, and a wide one to draw with.
+const TEXT: u8 = 16
+const MEDIUM: u8 = 17
+const STRONG: u8 = 18
+const ART: u8 = 19
+
+/// Which file each comes from, in the folder of the fonts.
+const FACES: [(u8, str); 4] = [(TEXT, "SemiCondensed"), (MEDIUM, "SemiCondensedMedium"), (STRONG, "SemiCondensedSemiBold"), (ART, "Regular")]
+
+fn face_file(folder: str, style: str) -> str { "$folder/OpenMono-$style.ttf" }
+
+pub const WIDE: f32 = 340.0
+const PAD: f32 = 18.0
+/// The width between the two margins.
+const IN: f32 = 304.0
+const FOOT_H: f32 = 42.0
+const HEAD_H: f32 = 46.0
+const ROW_H: f32 = 34.0
+
+/// A liquid, from the bottom of the vial to its surface.
+@derive(Copy)
+struct Liquid { deep: ui.Color, top: ui.Color }
+
+@derive(Copy)
+struct Look {
+    dark: bool
+    ink: ui.Color
+    soft: ui.Color
+    faint: ui.Color
+    line: ui.Color
+    /// The button that finishes something. White words read on it, whatever the hue.
+    main: ui.Color
+    /// The empty part of a bar or of a switch.
+    track: ui.Color
+    /// What is behind it all, under the marks of a chart.
+    ground: ui.Color
+    glass: ui.Color
+    rim: ui.Color
+    hover: ui.Color
+    full: Liquid
+    low: Liquid
+    dry: Liquid
+    alarm: ui.Color
+}
+
+fn pour(deep: u32, top: u32) -> Liquid { Liquid { deep: ui.Color.from_rgb(deep, 1.0), top: ui.Color.from_rgb(top, 1.0) } }
+
+/// `tint` is the colour of the liquid.
+fn Look.of(dark: bool, tint: u32) -> Look {
+    let ink = ui.Color.from_rgb(if dark { 0xf3f6f5 } else { 0x101a18 }, 1.0)
+    let full = panel_liquid(tint, dark)
+    // Colours mix in linear light: a dark ink needs far more of itself to show than a light one.
+    Look {
+        dark, ink, soft: ink.with_alpha(if dark { 0.7 } else { 0.86 }), faint: ink.with_alpha(if dark { 0.5 } else { 0.76 })
+        line: ink.with_alpha(if dark { 0.035 } else { 0.14 }), glass: ink.with_alpha(if dark { 0.045 } else { 0.13 })
+        main: ui.Color.from_rgb(shade(tint, 0.16), 1.0)
+        track: ink.with_alpha(if dark { 0.1 } else { 0.26 }), ground: ui.Color.from_rgb(if dark { 0x141c1a } else { 0xffffff }, 1.0)
+        rim: ink.with_alpha(if dark { 0.16 } else { 0.42 }), hover: ink.with_alpha(if dark { 0.026 } else { 0.1 })
+        full: pour(full[0], full[1])
+        low: if dark { pour(0xe57f1c, 0xffcb70) } else { pour(0xdb7410, 0xf8b34a) }
+        dry: if dark { pour(0xdb3f46, 0xff8d84) } else { pour(0xcc2f37, 0xf26f68) }
+        alarm: ui.Color.from_rgb(if dark { 0xffb454 } else { 0xb45309 }, 1.0)
+    }
+}
+
+/// The liquid, for words: the light one is hard to read on a light panel.
+fn Look.word(look: Look) -> ui.Color { if look.dark { look.full.top } else { look.full.deep } }
+
+/// The liquid behind something white.
+fn Look.fill(look: Look) -> ui.Color { ui.Color.mix_srgb(look.full.deep, look.full.top, if look.dark { 0.5 } else { 0.25 }) }
+
+/// A line of this liquid, dark enough on a light panel.
+fn Look.strong(look: Look, l: Liquid) -> ui.Color { if look.dark { l.top } else { ui.Color.mix_srgb(l.deep, l.top, 0.25) } }
+
+/// The colour says how much is left, the same for every tool.
+fn Look.liquid(look: Look, left: f64) -> Liquid { if left < 10.0 { look.dry } else if left < 25.0 { look.low } else { look.full } }
+
+fn ink(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+}
+
+fn centred(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.aligned(size, face, .Center), color: .Some(color) })
+}
+
+fn fill(mut v: ui.View<Msg>, color: ui.Color, radius: f32) -> ui.StyleId { v.style(ui.Style { bg: .Some(color), radius }) }
+
+/// One line of words: a little smaller when they are wider than `wide`, then cut.
+fn line(mut v: ui.View<Msg>, key: str, s: str, size: f32, face: u8, wide: f32, color: ui.Color) {
+    let small = size
+    while small > size - 1.5 && v.measure_text(s, ui.Font.sized(small, face)) > wide { small -= 0.5 }
+    v.text(key, fit(mut v, s, small, face, wide), ink(mut v, small, face, color))
+}
+
+/// Cut with "…" when it is wider than `wide`.
+fn fit(mut v: ui.View<Msg>, s: str, size: f32, face: u8, wide: f32) -> str {
+    let font = ui.Font.sized(size, face)
+    if v.measure_text(s, font) <= wide { return s.clone() }
+    let all: Vec<str> = []
+    let from: u64 = 0
+    let bytes = std.bytes.of_str(s)
+    for i in 1..bytes.len() + 1 {
+        // The bytes after the first of a letter all start with the bits 10.
+        if i < bytes.len() && bytes[i] & 192u8 == 128u8 { continue }
+        all.push(s[from..i].clone())
+        from = i
+    }
+    let low: u64 = 0
+    let high: u64 = all.len()
+    while low < high {
+        let mid = (low + high + 1) / 2
+        let some: str = ""
+        for k in 0..mid { some.push(all[k]) }
+        if v.measure_text("${some.trim()}…", font) <= wide { low = mid } else { high = mid - 1 }
+    }
+    let out: str = ""
+    for k in 0..low { out.push(all[k]) }
+    "${out.trim()}…"
+}
+
+/// What a click lands on, under something drawn over it. Its words are for a screen reader.
+fn touch(mut v: ui.View<Msg>, label: str, radius: f32, lit: bool, look: Look, move msg: Msg) -> bool {
+    let id = v.scope_id().child("action")
+    let bg = if lit { look.hover } else { ui.Color.clear() }
+    let st = v.style(ui.Style { radius, bg: .Some(bg), hover_bg: .Some(look.hover), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, TEXT) })
+    v.button_box("action", label, .Fill, .Fill, st, move msg)
+    v.is_hovered(id)
+}
+
+/// A thin line, from side to side.
+fn rule(mut v: ui.View<Msg>, key: str, look: Look) { v.rect(key, ui.Box { h: .Fixed(1.0), style: fill(mut v, look.line, 0.0) }) }
+
+/// The title of a page under the board, with the way back.
+fn title_row(mut v: ui.View<Msg>, name: str, s: State, look: Look) {
+    v.row("title", ui.Box { h: .Fixed(HEAD_H), align: .Center, gap: 10.0, pad: ui.Insets { left: PAD - 4.0, right: PAD } }) { mut v =>
+        back_button(mut v, s, look)
+        v.text("name", name, ink(mut v, 14.0, STRONG, look.ink))
+    }
+}
+
+/// A name on the left and what it is on the right.
+fn fact(mut v: ui.View<Msg>, name: str, i: u64, value: str, look: Look) {
+    v.row_at("fact", i, ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+        let told = fit(mut v, value, 12.5, MEDIUM, 190.0)
+        let room = IN - 12.0 - v.measure_text(told, ui.Font.sized(12.5, MEDIUM))
+        v.text("name", fit(mut v, name, 12.5, TEXT, room), ink(mut v, 12.5, TEXT, look.soft))
+        v.space()
+        v.text("value", told, ink(mut v, 12.5, MEDIUM, look.ink))
+    }
+}

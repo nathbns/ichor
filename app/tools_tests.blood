@@ -1,0 +1,136 @@
+/// Every tool you can add, on the answers of samples.txt. A sample is its id, your values, the questions with what
+/// must be in them and their answers, then what is to be shown.
+/// "& " is what a question must have in it, "! " a header of its answer, "= " a line to be shown.
+namespace ichor
+
+struct Sample { id: str, given: Map<str, str> = Map.new(), replies: Vec<Sampled> = [], shows: str = "" }
+struct Sampled { method: str, url: str, status: i64, body: str, heads: str = "", needs_: Vec<str> = [] }
+
+/// Answers what is written for this address, and 404 for the others.
+layer mac.Web.Sampled(move all: Vec<Sampled>): mac.Web {
+    fn ask(q: mac.Query) -> mac.Answer {
+        for r in all {
+            let fits = r.method == q.method && r.url == q.url
+            for n in r.needs_ { if !q.heads.contains(n) && !q.body.contains(n) { fits = false } }
+            if fits { return mac.Answer { status: r.status, body: r.body.clone(), heads: r.heads.clone() } }
+        }
+        mac.Answer { status: 404, body: "no sample for ${q.method} ${q.url}\n${q.heads}\n${q.body}" }
+    }
+}
+
+fn samples(s: str) -> Vec<Sample> {
+    let out: Vec<Sample> = []
+    for line in s.lines() {
+        if line.starts_with("== ") { out.push(Sample { id: line[3..line.len()].trim() }); continue }
+        if out.is_empty() || line.trim().is_empty() { continue }
+        let k = out.len() - 1
+        if line.starts_with("? ") {
+            let p = line.split(" ")
+            out[k].replies.push(Sampled { method: p[1].clone(), url: p[2].clone(), status: if p.len() > 3 { integer(p[3]) } else { 200 }, body: "" })
+        } else if line.starts_with("& ") {
+            let n = out[k].replies.len() - 1
+            out[k].replies[n].needs_.push(line[2..line.len()].clone())
+        } else if line.starts_with("! ") {
+            let n = out[k].replies.len() - 1
+            out[k].replies[n].heads.push("${line[2..line.len()]}\n")
+        } else if line.starts_with("= ") { out[k].shows.push("${line[2..line.len()]}\n") }
+        else if out[k].replies.is_empty() {
+            let i = (try line.find(" = ")).ok() ?? line.len()
+            if i < line.len() { out[k].given.insert(line[0..i].clone(), line[i + 3..line.len()].clone()) }
+        } else {
+            let n = out[k].replies.len() - 1
+            out[k].replies[n].body.push(line)
+        }
+    }
+    out
+}
+
+/// What the panel would show, in words.
+fn shown(body: str) -> str {
+    match heard(body) {
+        .Bad { trouble, words, .. } => {
+            let kind = trouble_key(trouble)
+            if words.is_empty() { "bad $kind\n" } else { "bad $kind: $words\n" }
+        }
+        .Fine(r) => {
+            let out: str = ""
+            if !r.plan.is_empty() { out.push("plan ${r.plan}\n") }
+            for l in r.limits {
+                out.push("${l.name(false)} ${percent(l.used, false)}")
+                if l.resets > 0 { out.push(" until ${std.time.format_rfc3339(std.time.Timestamp { ns: l.resets * 1000000000 })}") }
+                if l.span == .Other && l.long > 0 { out.push(" for ${lasting(l.long, false)}") }
+                if !l.said.is_empty() { out.push(" (${l.said})") }
+                out.push("\n")
+            }
+            for n in r.notes { out.push("${n.name}: ${n.value}\n") }
+            out
+        }
+    }
+}
+
+test "every tool, on an answer of its kind" {
+    provide { std.sys.Host } {
+        let seen: Set<str> = Set.new()
+        let wrong: str = ""
+        for s in samples(file("app/samples.txt")) {
+            seen.insert(s.id.clone())
+            let got = provide { mac.Web.Sampled(s.replies.clone()) } { shown(ask_tool(s.id, Talk { given: s.given.clone(), now: NOW })) }
+            if got != s.shows { wrong.push("== ${s.id}\n--- wanted\n${s.shows}--- got\n$got") }
+        }
+        for o in offers() { if !seen.contains(o.id) { wrong.push("no sample for ${o.id}\n") } }
+        std.sys.Stdio.eprintln(wrong)
+        assert wrong.is_empty()
+    }
+}
+
+test "every tool: a way to add it, and what it says without the web or with a bad key" {
+    let ids: Set<str> = Set.new()
+    for o in offers() {
+        assert ids.insert(o.id.clone())
+        assert !o.name.is_empty() && !o.fields.is_empty()
+        assert o.page.is_empty() || o.page.starts_with("https://")
+        let given: Map<str, str> = Map.new()
+        for f in o.fields { given.insert(f.key.clone(), if f.options.is_empty() { "x" } else { f.options[0].value.clone() }) }
+        let every = provide { mac.Web.Broken(0) } { shown(ask_tool(o.id, Talk { given: given.clone(), now: NOW })) }
+        if every != "bad offline\n" { dbg("${o.id}: $every") }
+        assert every == "bad offline\n"
+        let refused = provide { mac.Web.Broken(401) } { shown(ask_tool(o.id, Talk { given: given.clone(), now: NOW })) }
+        if refused != "bad signed_out\n" { dbg("${o.id}: $refused") }
+        assert refused == "bad signed_out\n"
+    }
+    assert ids.len() == 85
+}
+
+layer mac.Web.Broken(status: i64): mac.Web { fn ask(q: mac.Query) -> mac.Answer { mac.Answer { status } } }
+
+test "from one process to the other" {
+    let r = Reading { plan: "Pro\tplus" }
+    r.part("Credits", 250.0, 1000.0, "credits", NOW + DAY, 30 * DAY)
+    r.limit("Weekly", 12.5, 0, WEEK)
+    r.limit("Tools", 3.0, 0, WEEK)
+    r.budget("Budget", 2.0, 8.0, "EUR", 0, 0)
+    r.part("Nothing", 2.0, 0.0, "", 0, 0)
+    r.cash("Balance", .Some(-2.5), "USD")
+    r.cash("Again", .Some(-2.5), "USD")
+    let .Fine(back) = heard(r.written()) else { assert false; return }
+    assert back.plan == "Pro plus" && back.limits.len() == 4 && back.notes.len() == 1 && back.notes[0].value == "-$$2.50"
+    assert back.limits[0].span == .Month && back.limits[0].said == "250 / 1,000 credits" && back.limits[0].resets == NOW + DAY
+    assert back.limits[1].about == "" && back.limits[2].about == "Tools" && back.limits[1].used == 12.5
+    assert back.limits[3].span == .Other && back.limits[3].name(false) == "Budget" && back.limits[3].said == "€2.00 / €8.00"
+    let .Bad { trouble, retry, .. } = heard(Refusal { trouble: .Busy, retry: 90 }.written()) else { assert false; return }
+    assert trouble == .Busy && retry == 90
+    let .Bad { trouble: t2, words, .. } = heard(said("no\tplan").written()) else { assert false; return }
+    assert t2 == .Said && words == "no plan"
+    let .Bad { trouble: t3, .. } = heard("oops") else { assert false; return }
+    assert t3 == .Strange
+}
+
+test "what is read, however it is told" {
+    let v = parse("{\"a\":[{\"b\":\"1.5\"},{\"b\":2}],\"on\":false,\"t\":\"2026-12-27 00:00:00\",\"d\":\"2026-12-27\",\"ms\":1798329600000,\"none\":null}")
+    assert (num(v, "a.0.b") ?? 0.0) == 1.5 && total_of(v, "a", "b") == 3.5 && num(v, "a.7.b") is .None && num(v, "none") is .None
+    assert no(v, "on") && !yes(v, "on") && !no(v, "off") && count_of(v, "a") == 2
+    assert moment(v, "t") == 1798329600 && moment(v, "d") == 1798329600 && moment(v, "ms") == 1798329600 && moment(v, "x") == 0
+    assert cookie("abc", "session") == "Cookie: session=abc" && cookie("a=1; session=2", "session") == "Cookie: a=1; session=2"
+    assert crumb("a=1; session=2", "session") == "2" && crumb("a=1", "session") == "" && escaped("a b/ç") == "a%20b%2F%C3%A7"
+    assert amount(1250.0) == "1,250" && amount(12.5) == "12.5" && amount(0.0) == "0" && amount(1234567.8) == "1,234,568"
+}

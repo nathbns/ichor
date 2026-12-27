@@ -1,0 +1,271 @@
+/// What the tools Ichor finds by itself answer, turned into limits.
+namespace ichor
+
+@derive(Copy) pub struct Strange {}
+
+fn num(v: std.json.Value, key: str) -> Option<f64> {
+    let .Some(x) = seek(v, key) else { return .None }
+    if x.as_f64() is .Some(n) { return .Some(n) }
+    if x.as_str_view() is .Some(s) { return (try std.num.parse_f64(s)).ok() }
+    .None
+}
+
+fn text(v: std.json.Value, key: str) -> str {
+    let .Some(x) = seek(v, key) else { return "" }
+    x.as_str() ?? ""
+}
+
+/// A moment, however it is written: a date, a full time, seconds or milliseconds. 0 for none.
+fn moment(v: std.json.Value, key: str) -> i64 {
+    if num(v, key) is .Some(n) {
+        if n > 100000000000.0 { return (n / 1000.0).to_i64() }
+        return if n > 0.0 { n.to_i64() } else { 0 }
+    }
+    instant(text(v, key))
+}
+
+/// The same from words: "2026-12-27", "2026-12-27 10:00:00" or with where it is told from.
+fn instant(words: str) -> i64 {
+    let s = words.trim().replace(" ", "T")
+    if s.len() == 10 { s.push("T00:00:00Z") }
+    // Without a place, it is told for Greenwich.
+    if s.len() >= 19 && !s.ends_with("Z") && !s[19..s.len()].contains("+") && !s[19..s.len()].contains("-") { s.push("Z") }
+    let t = std.time.parse_rfc3339(s) catch { std.Malformed { .. } => return 0 }
+    t.ns / 1000000000
+}
+
+/// "team" and "free_plan" are not names to show.
+pub fn title(raw: str) -> str {
+    let out: str = ""
+    for word in raw.replace("-", "_").replace(" ", "_").split("_") {
+        if word.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        let first = word.byte(0)
+        if first >= 97 && first <= 122 {
+            let up: [u8; 1] = [first - 32]
+            out.push(std.text.from_utf8_lossy(up))
+            out.push(word[1..word.len()])
+        } else { out.push(word) }
+    }
+    out
+}
+
+fn span_of(seconds: i64) -> Span {
+    if seconds <= DAY { .Session } else if seconds <= 8 * DAY { .Week } else { .Month }
+}
+
+/// How long the month that ends at `end` is.
+fn month_before(end: i64) -> i64 {
+    if end <= 0 { return 30 * DAY }
+    let d = std.time.utc(std.time.Timestamp { ns: (end - DAY) * 1000000000 }).date
+    // The last day of that month is also how many days it has, for months counted from the 1st.
+    let day: i64 = d.day.to_i64()
+    if day >= 28 { day * DAY } else { 30 * DAY }
+}
+
+fn read_claude(v: std.json.Value) -> Reading {
+    let r = Reading {}
+    if v.get_view("limits") is .Some(all) {
+        for i in 0..all.len() {
+            let .Some(l) = all.at_view(i) else { continue }
+            let used = num(l, "percent_precise") ?? num(l, "percent") ?? -1.0
+            if used < 0.0 { continue }
+            let kind = text(l, "kind")
+            let about: str = ""
+            if kind != "session" && kind != "weekly_all" {
+                if l.get_view("scope") is .Some(scope) {
+                    if scope.get_view("model") is .Some(model) { about = text(model, "display_name") }
+                }
+                if about.is_empty() { about = title(text(l, "scope_key")) }
+                if about.is_empty() { continue }
+            }
+            let session = text(l, "group") == "session"
+            r.limits.push(Limit {
+                span: if session { .Session } else { .Week }, about, used
+                resets: moment(l, "resets_at"), long: if session { 5 * HOUR } else { WEEK }
+            })
+        }
+    }
+    if r.limits.len() > 0 { return r }
+    // How it was told before `limits`.
+    let names: [str; 4] = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"]
+    let abouts: [str; 4] = ["", "", "Opus", "Sonnet"]
+    for i in 0..4u64 {
+        let .Some(l) = v.get_view(names[i]) else { continue }
+        let .Some(used) = num(l, "utilization") else { continue }
+        r.limits.push(Limit {
+            span: if i == 0 { .Session } else { .Week }, about: abouts[i].clone(), used
+            resets: moment(l, "resets_at"), long: if i == 0 { 5 * HOUR } else { WEEK }
+        })
+    }
+    r
+}
+
+fn add_window(mut r: Reading, limits: std.json.Value, which: str, about: str, now: i64) {
+    let .Some(w) = limits.get_view(which) else { return }
+    let .Some(used) = num(w, "used_percent") else { return }
+    let usual = if which == "primary_window" { 5 * HOUR } else { WEEK }
+    let long: i64 = (num(w, "limit_window_seconds") ?? usual.to_f64()).to_i64()
+    let resets = moment(w, "reset_at")
+    if resets == 0 { if num(w, "reset_after_seconds") is .Some(n) { resets = now + n.to_i64() } }
+    r.limits.push(Limit { span: span_of(long), about: about.clone(), used, resets, long })
+}
+
+fn read_codex(v: std.json.Value, now: i64) -> Reading {
+    let r = Reading { plan: title(text(v, "plan_type")) }
+    if v.get_view("rate_limit") is .Some(l) {
+        add_window(mut r, l, "primary_window", "", now)
+        add_window(mut r, l, "secondary_window", "", now)
+    }
+    if v.get_view("additional_rate_limits") is .Some(more) {
+        for i in 0..more.len() {
+            let .Some(one) = more.at_view(i) else { continue }
+            let .Some(l) = one.get_view("rate_limit") else { continue }
+            let about = text(one, "limit_name")
+            if about.is_empty() { continue }
+            add_window(mut r, l, "primary_window", about, now)
+            add_window(mut r, l, "secondary_window", about, now)
+        }
+    }
+    r
+}
+
+fn read_copilot(v: std.json.Value) -> Reading {
+    let r = Reading { plan: title(text(v, "copilot_plan")) }
+    let resets = moment(v, "quota_reset_date")
+    if resets == 0 { resets = moment(v, "limited_user_reset_date") }
+    let names: [str; 3] = ["premium_interactions", "chat", "completions"]
+    let abouts: [str; 3] = ["", "Chat", "Completions"]
+    if v.get_view("quota_snapshots") is .Some(all) {
+        for i in 0..3u64 {
+            let .Some(q) = all.get_view(names[i]) else { continue }
+            if q.get_view("unlimited") is .Some(u) { if u.as_bool() ?? false { continue } }
+            if (num(q, "entitlement") ?? 0.0) <= 0.0 { continue }
+            let .Some(left) = num(q, "percent_remaining") else { continue }
+            r.limits.push(Limit { span: .Month, about: abouts[i].clone(), used: 100.0 - left, resets, long: month_before(resets) })
+        }
+    }
+    if r.limits.len() > 0 { return r }
+    // The free plan counts apart.
+    let .Some(left) = v.get_view("limited_user_quotas") else { return r }
+    let .Some(all) = v.get_view("monthly_quotas") else { return r }
+    for i in 1..3u64 {
+        let .Some(n) = num(left, names[i]) else { continue }
+        let .Some(of) = num(all, names[i]) else { continue }
+        if of <= 0.0 { continue }
+        r.limits.push(Limit { span: .Month, about: abouts[i].clone(), used: 100.0 - n * 100.0 / of, resets, long: month_before(resets) })
+    }
+    r
+}
+
+fn read_opencode(v: std.json.Value) -> Reading {
+    let r = Reading {}
+    let .Some(usage) = v.get_view("usage") else { return r }
+    let names: [str; 3] = ["rolling", "weekly", "monthly"]
+    let spans: [Span; 3] = [.Session, .Week, .Month]
+    for i in 0..3u64 {
+        let .Some(l) = usage.get_view(names[i]) else { continue }
+        let .Some(used) = num(l, "percent") else { continue }
+        let resets = moment(l, "resetsAt")
+        let long: i64 = if i == 0 { 5 * HOUR } else if i == 1 { WEEK } else { month_before(resets) }
+        // With nothing used, the five hours have not started: the time it gives moves along with us.
+        if i == 0 && used == 0.0 { resets = 0 }
+        r.limits.push(Limit { span: spans[i], used, resets, long })
+    }
+    r
+}
+
+/// The share used of a sum of money, or nothing without a ceiling.
+fn spent(v: std.json.Value) -> Option<f64> {
+    if v.get_view("enabled") is .Some(on) { if !(on.as_bool() ?? true) { return .None } }
+    let limit = num(v, "limit") ?? 0.0
+    if limit <= 0.0 { return .None }
+    let used = num(v, "used") ?? (limit - (num(v, "remaining") ?? limit))
+    .Some(used * 100.0 / limit)
+}
+
+fn cursor_total(v: std.json.Value) -> Option<f64> {
+    if text(v, "limitType") == "team" {
+        if v.get_view("teamUsage") is .Some(t) { if t.get_view("pooled") is .Some(p) { if spent(p) is .Some(n) { return .Some(n) } } }
+    }
+    let .Some(mine) = v.get_view("individualUsage") else { return .None }
+    if mine.get_view("plan") is .Some(p) {
+        if num(p, "totalPercentUsed") is .Some(n) { return .Some(n) }
+        if spent(p) is .Some(n) { return .Some(n) }
+    }
+    if mine.get_view("overall") is .Some(o) { return spent(o) }
+    .None
+}
+
+fn read_cursor(v: std.json.Value) -> Reading {
+    let r = Reading { plan: title(text(v, "membershipType")) }
+    let from = moment(v, "billingCycleStart")
+    let to = moment(v, "billingCycleEnd")
+    let long: i64 = if from > 0 && to > from { to - from } else { 30 * DAY }
+    if cursor_total(v) is .Some(used) { r.limits.push(Limit { span: span_of(long), used, resets: to, long }) }
+    r
+}
+
+/// Fails when the answer has no limit we know how to read.
+pub fn read(who: Who, body: str, now: i64) -> Reading fails { Strange } {
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => fail Strange {} }
+    let r = match who {
+        .Claude => read_claude(v)
+        .Codex => read_codex(v, now)
+        .Copilot => read_copilot(v)
+        .OpenCode => read_opencode(v)
+        .Cursor => read_cursor(v)
+        .Added => Reading {}
+    }
+    if who == .Claude { claude_notes(v, mut r) }
+    if r.limits.is_empty() { fail Strange {} }
+    r
+}
+
+// --- What is not a limit ------------------------------------------------------------------------
+
+/// What Claude was paid for beyond the plan, then how the week is shared between its products.
+fn claude_notes(v: std.json.Value, mut r: Reading) {
+    if v.get_view("extra_usage") is .Some(x) {
+        let on = if x.get_view("is_enabled") is .Some(b) { b.as_bool() ?? false } else { false }
+        if on && num(x, "used_credits") is .Some(used) {
+            let digits = num(x, "decimal_places") ?? 2.0
+            let unit: f64 = if digits == 0.0 { 1.0 } else { 100.0 }
+            let said = "${money(used / unit, false)}"
+            if num(x, "monthly_limit") is .Some(of) { said.push(" / ${money(of / unit, false)}") }
+            r.notes.push(Note { name: "Extra", value: said })
+        }
+    }
+    let .Some(b) = v.get_view("seven_day_breakdown") else { return }
+    let .Some(rows) = b.get_view("rows") else { return }
+    let parts: Vec<Note> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let share = num(row, "percent") ?? 0.0
+        if share > 0.0 { parts.push(Note { name: text(row, "display_name"), value: "${whole(share)}%" }) }
+    }
+    // One product alone has the whole week.
+    if parts.len() > 1 { for p in parts { r.notes.push(p.clone()) } }
+}
+
+/// What is going wrong at a service right now, "" when nothing is. For GitHub only Copilot counts.
+pub fn read_health(who: Who, body: str) -> str {
+    let v = parse(body)
+    if who == .Copilot {
+        let .Some(parts) = v.get_view("components") else { return "" }
+        for i in 0..parts.len() {
+            let .Some(p) = parts.at_view(i) else { continue }
+            if text(p, "name") == "Copilot" && text(p, "status") != "operational" { return "Copilot: ${text(p, "status").replace("_", " ")}" }
+        }
+        return ""
+    }
+    if v.get_view("incidents") is .Some(all) {
+        for i in 0..all.len() {
+            let .Some(one) = all.at_view(i) else { continue }
+            let at = text(one, "status")
+            if at != "resolved" && at != "postmortem" && text(one, "impact") != "none" { return text(one, "name") }
+        }
+    }
+    let .Some(s) = v.get_view("status") else { return "" }
+    if text(s, "indicator") == "none" { "" } else { text(s, "description") }
+}

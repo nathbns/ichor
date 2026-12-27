@@ -1,0 +1,657 @@
+/// The services you pay for as you use them: what you have left, and what you spent.
+namespace ichor
+
+/// The answer to a key that may lack a right, and what to do about it then.
+fn Talk.allowed(t: Talk, url: str, heads: str, words: str) -> std.json.Value needs { mac.Web } fails { Refusal } {
+    let a = t.raw("GET", url, heads, "")
+    if a.status == 403 { fail said(words) }
+    opened(a)?
+}
+
+/// Dollars told in millionths, then in cents.
+fn millionths(v: std.json.Value, path: str) -> Option<f64> { if num(v, path) is .Some(n) { .Some(n / 1000000.0) } else { .None } }
+fn cents(v: std.json.Value, path: str) -> Option<f64> { if num(v, path) is .Some(n) { .Some(n / 100.0) } else { .None } }
+
+/// So many credits, tokens or points.
+fn Reading.count(mut r: Reading, name: str, n: Option<f64>, unit: str) {
+    if n is .Some(x) { r.note(name, if unit.is_empty() { amount(x) } else { "${amount(x)} $unit" }) }
+}
+
+/// How long there is between two moments, 0 when one of them is not told.
+fn between(from: i64, to: i64) -> i64 { if from > 0 && to > from { to - from } else { 0 } }
+
+fn ask_abliteration(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.abliteration.ai/v1/credits", bearer(t.key("ABLITERATION_API_KEY")))?
+    let .Some(of) = num(v, "data.total_credits") else { fail strange() }
+    let used = num(v, "data.total_usage") ?? 0.0
+    let r = Reading {}
+    r.budget("Credits", used, of, "USD", 0, 0)
+    r.cash("Balance", .Some(std.num.max<f64>(of - used, 0.0)), "USD")
+    r
+}
+
+fn ask_aerostack(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.aerostack.dev/api/billing/usage", bearer(t.key("AEROSTACK_TOKEN")))?
+    let r = Reading { plan: title(text(v, "tier")) }
+    let used = num(v, "usage.ai_tokens.used")
+    let of = num(v, "usage.ai_tokens.limit") ?? 0.0
+    if of > 0.0 { r.part("AI tokens", used ?? 0.0, of, "tokens", 0, 30 * DAY) } else { r.count("AI tokens", used, "") }
+    r
+}
+
+/// One line for each request: ten pages of them are enough.
+fn ask_aiand(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("AIAND_API_KEY"))
+    let first: str = "https://api.aiand.com/logs?range=30days&limit=100"
+    let url = first.clone()
+    let all: f64 = 0.0
+    let unit: str = ""
+    let more = true
+    for page in 0..10u64 {
+        let v = t.get(url, heads)?
+        for row in members(v, "data") {
+            let u = std.text.upper(text(row, "currency"))
+            if unit.is_empty() { unit = u.clone() }
+            if u == unit || u.is_empty() { all += num(row, "cost") ?? 0.0 }
+        }
+        let (next, id) = (text(v, "next_after"), text(v, "next_after_id"))
+        more = yes(v, "has_more") && !next.is_empty()
+        if !more { break }
+        url = "$first&after=${escaped(next)}&after_id=${escaped(id)}"
+    }
+    let r = Reading {}
+    r.cash(if more { "Last 1,000 requests" } else { "Spent, 30 days" }, .Some(all), unit)
+    r
+}
+
+fn ask_aixy(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.aixy-gateway.com/v1/usage", bearer(t.key("AIXY_API_KEY")))?
+    let r = Reading {}
+    // Those which block come before those which only watch.
+    for hard in [true, false] {
+        for b in members(v, "budgets") {
+            if (text(b, "enforcement") == "hard") != hard || r.limits.len() >= 4 { continue }
+            let used = num(b, "spend_usd") ?? -1.0
+            if hard { used = if text(b, "availability.status") == "available" { (num(b, "availability.spent_usd") ?? 0.0) + (num(b, "availability.reserved_usd") ?? 0.0) } else { -1.0 } }
+            if used < 0.0 { continue }
+            let scope = text(b, "scope")
+            let who = if scope == "api_key" { "Key" } else { title(scope) }
+            let resets = moment(b, "resets_at")
+            let of = num(b, "limit_usd") ?? 0.0
+            if of <= 0.0 { continue }
+            r.budget(who, used, of, "USD", resets, between(moment(b, "starts_at"), resets))
+            r.named(who)
+        }
+    }
+    r.cash("Spent, 7 days", num(v, "usage.spend_usd"), "USD")
+    if r.limits.is_empty() && r.notes.is_empty() { r.note("Budget", "None") }
+    r
+}
+
+fn ask_atlascloud(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.allowed("https://api.atlascloud.ai/public/v1/balance", bearer(t.key("ATLASCLOUD_API_KEY")), "This key may not read the balance.")?
+    let r = Reading {}
+    r.cash("Balance", num(v, "available.value"), text(v, "available.currency"))
+    r
+}
+
+/// "300k" and "1M" are numbers too. -1 when there is no ceiling, or none told.
+fn ceiling(v: std.json.Value, path: str) -> f64 {
+    if num(v, path) is .Some(n) { return n }
+    let s = std.text.lower(text(v, path))
+    let n = numbers(s)
+    if n.is_empty() { return -1.0 }
+    if s.ends_with("k") { n[0] * 1000.0 } else if s.ends_with("m") { n[0] * 1000000.0 } else { n[0] }
+}
+
+fn ask_cosmic(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://dapi.cosmicjs.com/v3/projects/usage?project_id=${escaped(t.key("COSMIC_PROJECT_ID"))}", "${bearer(t.key("COSMIC_TOKEN"))}\nOrigin: https://app.cosmicjs.com")?
+    let r = Reading {}
+    for way in ["input", "output"] {
+        let .Some(used) = num(v, "usage.ai.${way}_tokens") else { continue }
+        let of = ceiling(v, "plan_info.ai_tokens.max_$way")
+        let name = "${title(way)} tokens"
+        if of > 0.0 { r.part(name, used, of, "tokens", 0, 30 * DAY); r.named(name) } else { r.count(name, .Some(used), "") }
+    }
+    r
+}
+
+fn ask_deepgram(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = "Authorization: Token ${t.key("DEEPGRAM_API_KEY")}"
+    let ids: Vec<str> = []
+    if t.key("DEEPGRAM_PROJECT_ID").is_empty() {
+        for p in members(t.get("https://api.deepgram.com/v1/projects", heads)?, "projects") { ids.push(text(p, "project_id")) }
+    } else { ids.push(t.key("DEEPGRAM_PROJECT_ID")) }
+    if ids.is_empty() { fail said("This key sees no project.") }
+    let asked: f64 = 0.0
+    let hours: f64 = 0.0
+    let tokens: f64 = 0.0
+    let letters: f64 = 0.0
+    for id in ids {
+        let v = t.allowed("https://api.deepgram.com/v1/projects/${escaped(id)}/usage/breakdown", heads, "This key may not read the usage.")?
+        asked += total_of(v, "results", "requests")
+        hours += total_of(v, "results", "hours")
+        tokens += total_of(v, "results", "tokens_in") + total_of(v, "results", "tokens_out")
+        letters += total_of(v, "results", "tts_characters")
+    }
+    let r = Reading {}
+    r.count("Requests", .Some(asked), "")
+    if hours > 0.0 { r.count("Audio", .Some(hours), "hours") }
+    if tokens > 0.0 { r.count("Tokens", .Some(tokens), "") }
+    if letters > 0.0 { r.count("Speech characters", .Some(letters), "") }
+    r
+}
+
+/// What is ready to be spent is told below zero there.
+fn ask_deepinfra(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("DEEPINFRA_API_KEY"))
+    let v = t.allowed("https://api.deepinfra.com/payment/checklist?compute_owed=true", heads, "This key needs the billing:read right.")?
+    let .Some(owed) = num(v, "stripe_balance") else { fail strange() }
+    let recent = std.num.max<f64>(num(v, "recent") ?? 0.0, 0.0)
+    let r = Reading {}
+    r.budget("Spending limit", recent, num(v, "limit") ?? 0.0, "USD", 0, 0)
+    let left = -(owed + recent)
+    if left < 0.0 { r.cash("Owed", .Some(-left), "USD") } else { r.cash("Balance", .Some(left), "USD") }
+    let months = members(t.maybe("https://api.deepinfra.com/payment/usage?from=current", heads), "months")
+    if months.len() > 0 { r.cash("Spent this month", cents(months[months.len() - 1], "total_cost"), "USD") }
+    if yes(v, "suspended") { r.note("Status", "Suspended") }
+    r
+}
+
+fn ask_deepseek(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.deepseek.com/user/balance", bearer(t.key("DEEPSEEK_API_KEY")))?
+    let all = members(v, "balance_infos")
+    if all.is_empty() { fail strange() }
+    let r = Reading {}
+    // One for each currency: the empty ones say nothing.
+    for b in all { if (num(b, "total_balance") ?? 0.0) != 0.0 { r.cash("Balance", num(b, "total_balance"), text(b, "currency")) } }
+    if r.notes.is_empty() { r.cash("Balance", .Some(0.0), text(all[0], "currency")) }
+    r
+}
+
+fn ask_elevenlabs(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let a = t.raw("GET", "https://api.elevenlabs.io/v1/user/subscription", "xi-api-key: ${t.key("ELEVENLABS_API_KEY")}", "")
+    if (a.status == 401 || a.status == 403) && a.body.contains("_permissions") { fail said("This key needs the user_read permission.") }
+    let v = opened(a)?
+    let status = text(v, "status")
+    let r = Reading { plan: title(text(v, "tier")) }
+    r.part("Credits", num(v, "character_count") ?? 0.0, num(v, "character_limit") ?? 0.0, "credits", moment(v, "next_character_count_reset_unix"), 0)
+    r.part("Voices", num(v, "voice_slots_used") ?? 0.0, num(v, "voice_limit") ?? 0.0, "", 0, 0)
+    r.part("Professional voices", num(v, "professional_voice_slots_used") ?? 0.0, num(v, "professional_voice_limit") ?? 0.0, "", 0, 0)
+    if status != "active" { r.note("Status", title(status)) }
+    r
+}
+
+fn ask_exa(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.allowed("https://admin-api.exa.ai/team-management/api-keys/${escaped(t.key("EXA_API_KEY_ID"))}/usage?start_date=${escaped(time_text(month_start(t.now)))}&end_date=${escaped(time_text(t.now))}",
+        "x-api-key: ${t.key("EXA_SERVICE_KEY")}", "Exa has not opened Team Management to this team.")?
+    let r = Reading {}
+    r.cash("Spent this month", num(v, "total_cost_usd"), "USD")
+    r
+}
+
+fn ask_fal(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.allowed("https://api.fal.ai/v1/account/billing?expand=credits", "Authorization: Key ${t.key("FAL_KEY")}", "This key needs the billing permission.")?
+    let r = Reading {}
+    r.cash("Balance", num(v, "credits.current_balance"), text(v, "credits.currency"))
+    if r.notes.is_empty() { fail said("fal does not tell the balance right now.") }
+    r
+}
+
+fn ask_fireworks(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("FIREWORKS_API_KEY"))
+    let slug = t.key("ACCOUNT_SLUG")
+    if slug.is_empty() {
+        let all = members(t.get("https://api.fireworks.ai/v1/accounts", heads)?, "accounts")
+        if all.is_empty() { fail said("This key sees no account.") }
+        if all.len() > 1 { fail said("This key opens several accounts: type which one.") }
+        slug = after_mark(text(all[0], "name"), "accounts/")
+    }
+    let a = t.raw("GET", "https://api.fireworks.ai/v1/accounts/${escaped(slug)}/billing/summary?startTime=${escaped(time_text(t.now - 30 * DAY))}&endTime=${escaped(time_text(t.now))}", heads, "")
+    if a.status == 404 { fail said("There is no such account for this key.") }
+    let v = opened(a)?
+    let all: f64 = 0.0
+    let unit: str = ""
+    for l in members(v, "lineItems") {
+        let u = text(l, "totalCost.currencyCode")
+        if unit.is_empty() { unit = u.clone() }
+        if u == unit { all += (num(l, "totalCost.units") ?? 0.0) + (num(l, "totalCost.nanos") ?? 0.0) / 1000000000.0 }
+    }
+    let r = Reading {}
+    r.cash("Spent, 30 days", .Some(all), unit)
+    r
+}
+
+fn ask_flora(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let a = t.raw("GET", "https://app.flora.ai/api/v1/workspaces/${escaped(t.key("FLORA_WORKSPACE_ID"))}/usage?start_date=${day_text(month_start(t.now))}&end_date=${day_text(t.now)}", bearer(t.key("FLORA_API_KEY")), "")
+    if a.status == 403 { fail said("This key needs the billing permission.") }
+    if a.status == 404 { fail said("There is no workspace of this ID.") }
+    let v = opened(a)?
+    let unit = text(v, "currency")
+    let own = text(v, "balance_scope") == "caller"
+    let r = Reading {}
+    r.cash(if own { "Your allowance" } else { "Workspace balance" }, num(v, "available_cost"), unit)
+    if text(v, "spend.status") == "available" { r.cash("Spent this month", num(v, "spend.total_cost"), unit) }
+    if own { r.cash(if text(v, "member_limit.period") == "month" { "Monthly limit" } else { "Limit" }, num(v, "member_limit.limit_cost"), unit) }
+    r
+}
+
+fn ask_futureagi(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.futureagi.com/usage/v2/usage-overview/", "X-Api-Key: ${t.key("FI_API_KEY")}\nX-Secret-Key: ${t.key("FI_SECRET_KEY")}")?
+    if seek(v, "result") is .None { fail strange() }
+    let r = Reading { plan: text(v, "result.plan_display_name") }
+    let resets = moment(v, "result.billing_period_end")
+    for d in members(v, "result.dimensions") {
+        let kind = text(d, "key")
+        if kind != "ai_credits" && kind != "gateway_requests" { continue }
+        let of = num(d, "free_allowance") ?? 0.0
+        if of <= 0.0 { continue }
+        r.part("", num(d, "current_usage") ?? 0.0, of, text(d, "display_unit"), resets, between(moment(v, "result.billing_period_start"), resets))
+        r.named(if kind == "ai_credits" { "AI credits" } else { "Gateway" })
+    }
+    r.cash("Spent, estimated", num(v, "result.total_estimated_cost"), "USD")
+    r
+}
+
+fn ask_huggingface(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("HF_TOKEN"))
+    let v = t.allowed("https://huggingface.co/api/settings/billing/usage-v2?startDate=${month_start(t.now)}&endDate=${t.now}", heads, "This token needs the right to read Billing.")?
+    let me = t.maybe("https://huggingface.co/api/whoami-v2", heads)
+    let gpu = t.maybe("https://huggingface.co/api/spaces/zero-gpu/quota", heads)
+    let r = Reading { plan: if yes(me, "isPro") { "PRO" } else if no(me, "isPro") { "Free" } else { "" } }
+    let base = num(gpu, "base") ?? 0.0
+    let left = num(gpu, "current") ?? 0.0
+    r.part("ZeroGPU", (base - left) / 60.0, base / 60.0, "min", moment(gpu, "resetsAt"), 0)
+    let at: str = "usage.inferenceProviders"
+    let given = (num(v, "$at.includedNanoUsd") ?? 0.0) / 1000000000.0
+    let spent = std.num.max<f64>((num(v, "$at.usedNanoUsd") ?? 0.0) / 1000000000.0 - given, 0.0)
+    r.budget("Inference", spent, (num(v, "$at.limitNanoUsd") ?? 0.0) / 1000000000.0, "USD", 0, 30 * DAY)
+    r.cash("Spent this month", .Some(spent), "USD")
+    if given > 0.0 { r.cash("Included", .Some(given), "USD") }
+    r.count("Requests", num(v, "$at.numRequests"), "")
+    r
+}
+
+fn ask_hyper(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://hyper.charm.land/v1/credits", bearer(t.key("HYPER_API_KEY")))?
+    let r = Reading {}
+    r.count("Balance", num(v, "balance"), "Hypercredits")
+    r
+}
+
+fn ask_linkup(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.linkup.so/v1/credits/balance", bearer(t.key("LINKUP_API_KEY")))?
+    let r = Reading {}
+    r.count("Balance", num(v, "balance"), "credits")
+    r
+}
+
+fn ask_lumo(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let uid = t.key("UID")
+    let v = t.get("https://lumo.proton.me/api/payments/v5/products/lumo-credit",
+        "Accept: application/vnd.protonmail.v1+json\nx-pm-uid: $uid\nx-pm-appversion: web-lumo@2.1.2.4\nCookie: AUTH-$uid=${t.key("TOKEN")}")?
+    if (num(v, "Code") ?? 0.0) != 1000.0 { fail said_or_signed_out(text(v, "Error")) }
+    let r = Reading {}
+    if num(v, "Balance") is .Some(n) { r.count("Balance", .Some(std.num.max<f64>(n, 0.0)), "credits") }
+    r
+}
+
+fn ask_meshy(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.meshy.ai/openapi/v2/balance", bearer(t.key("MESHY_API_KEY")))?
+    let r = Reading {}
+    r.count("Balance", num(v, "balance"), "credits")
+    r.count("For this month", num(v, "monthly_credits"), "credits")
+    r.count("Without an end", num(v, "permanent_credits"), "credits")
+    let to = moment(v, "monthly_resets_at")
+    if to > 0 { r.note("Refill", day_text(to)) }
+    r
+}
+
+fn ask_mistral(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.allowed("https://api.mistral.ai/v1/billing/budget", "x-api-key: ${t.key("MISTRAL_API_KEY")}", "This key needs the see_org_inference_usage permission.")?
+    let r = Reading {}
+    let names: [str; 2] = ["API", "Vibe"]
+    let paths: [str; 2] = ["api_budget", "vibe_budget"]
+    for i in 0..2u64 {
+        let b = members(v, paths[i])
+        if b.is_empty() { continue }
+        let at = paths[i].clone()
+        let .Some(used) = num(v, "$at.usage_percentage") else { continue }
+        let of = num(v, "$at.initial_budget") ?? 0.0
+        if of <= 0.0 { continue }
+        let resets = moment(v, "$at.reset_at")
+        let unit = text(v, "$at.currency")
+        let words = if unit.is_empty() { "" } else { "${sum(of * used / 100.0, unit)} / ${sum(of, unit)}" }
+        r.limits.push(Limit { span: .Month, about: names[i].clone(), used, resets, long: month_before(resets), said: words })
+    }
+    if r.limits.is_empty() { fail said("This organization has no allowance.") }
+    r
+}
+
+fn ask_moonshot(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let site = t.key("REGION")
+    let v = t.get("$site/v1/users/me/balance", bearer(t.key("MOONSHOT_API_KEY")))?
+    let unit: str = if site.ends_with(".cn") { "CNY" } else { "USD" }
+    let r = Reading {}
+    r.cash("Balance", num(v, "data.available_balance"), unit)
+    let cash = num(v, "data.cash_balance") ?? 0.0
+    if cash < 0.0 { r.cash("Owed", .Some(-cash), unit) }
+    r
+}
+
+fn ask_morse(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://inference.trymorse.ai/v1/key", bearer(t.key("MORSE_API_KEY")))?
+    let r = Reading {}
+    let (_, long) = by_word(text(v, "spend_limit.reset"), t.now)
+    r.budget("Limit", millionths(v, "spend_limit.spent_micros") ?? 0.0, millionths(v, "spend_limit.limit_micros") ?? 0.0, "USD", if long > 0 { moment(v, "spend_limit.resets_at") } else { 0 }, long)
+    r.cash("Left", millionths(v, "spend_remaining.micros"), "USD")
+    r.cash("Balance", millionths(v, "account.balance_micros"), "USD")
+    r
+}
+
+fn ask_munito(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("MUNITO_API_KEY"))
+    let v = t.allowed("https://api.munito.ai/admin/v1/limits", heads, "This key needs the Read account data permission.")?
+    let r = Reading { plan: text(v, "usage_tier") }
+    if r.plan.is_empty() { r.plan = text(t.maybe("https://api.munito.ai/admin/v1/organization", heads), "usage_tier") }
+    for p in members(v, "periods") {
+        let day = text(p, "period") == "day"
+        if !day && text(p, "period") != "month" { continue }
+        let of = num(p, "limit_usd") ?? 0.0
+        if of > 0.0 { r.budget("", num(p, "spent_usd") ?? 0.0, of, "USD", moment(p, "stopped_until"), if day { DAY } else { 30 * DAY }) }
+        else { r.cash(if day { "Spent today" } else { "Spent this month" }, num(p, "spent_usd"), "USD") }
+    }
+    if r.limits.is_empty() && r.notes.is_empty() { fail strange() }
+    r
+}
+
+fn ask_neuralwatt(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.neuralwatt.com/v1/quota", bearer(t.key("NEURALWATT_API_KEY")))?
+    if seek(v, "balance") is .None { fail strange() }
+    let r = Reading { plan: title(text(v, "subscription.plan")) }
+    let left = num(v, "subscription.kwh_remaining") ?? 0.0
+    let of = num(v, "subscription.kwh_included") ?? ((num(v, "subscription.kwh_used") ?? 0.0) + left)
+    let resets = moment(v, "subscription.current_period_end")
+    r.part("Subscription", num(v, "subscription.kwh_used") ?? (of - left), of, "kWh", resets, between(moment(v, "subscription.current_period_start"), resets))
+    if yes(v, "key.allowance.blocked") { r.limit("Key", 100.0, 0, 0) }
+    else { r.budget("Key", num(v, "key.allowance.spent_usd") ?? 0.0, num(v, "key.allowance.limit_usd") ?? 0.0, "USD", 0, 0) }
+    r.cash("Balance", .Some(num(v, "balance.credits_remaining_usd") ?? ((num(v, "balance.total_credits_usd") ?? 0.0) - (num(v, "balance.credits_used_usd") ?? 0.0))), "USD")
+    r
+}
+
+fn ask_openai(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("OPENAI_API_KEY"))
+    let first: str = "https://api.openai.com/v1/organization/costs?start_time=${next_day(t.now) - 30 * DAY}&end_time=${next_day(t.now)}&bucket_width=1d&limit=30"
+    let url = first.clone()
+    let all: f64 = 0.0
+    let r = Reading {}
+    for page in 0..5u64 {
+        let a = t.raw("GET", url, heads, "")
+        if page == 0 && (a.status == 401 || a.status == 403) {
+            // An ordinary key: some may still read what is left.
+            let v = t.allowed("https://api.openai.com/v1/dashboard/billing/credit_grants", heads, "OpenAI only tells this to an admin key.")?
+            r.budget("API credits", num(v, "total_used") ?? 0.0, num(v, "total_granted") ?? 0.0, "USD", 0, 0)
+            r.cash("Balance", num(v, "total_available"), "USD")
+            return r
+        }
+        let v = opened(a)?
+        for day in members(v, "data") { all += total_of(day, "results", "amount.value") }
+        let next = text(v, "next_page")
+        if !yes(v, "has_more") || next.is_empty() { break }
+        url = "$first&page=${escaped(next)}"
+    }
+    r.cash("Spent, 30 days", .Some(all), "USD")
+    r
+}
+
+fn ask_openrouter(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("OPENROUTER_API_KEY"))
+    let v = t.get("https://openrouter.ai/api/v1/key", heads)?
+    let r = Reading {}
+    let of = num(v, "data.limit") ?? 0.0
+    let word = text(v, "data.limit_reset")
+    let (resets, long) = by_word(word, t.now)
+    for b in members(v, "data.budgets") { if text(b, "scope") == "key_limit" && moment(b, "resets_at") > 0 { resets = moment(b, "resets_at") } }
+    let used = num(v, if word.is_empty() { "data.usage" } else { "data.usage_$word" }) ?? 0.0
+    if num(v, "data.limit_remaining") is .Some(left) { used = std.num.max<f64>(of - left, 0.0) }
+    r.budget("Key limit", used, of, "USD", resets, long)
+    let c = t.maybe("https://openrouter.ai/api/v1/credits", heads)
+    if num(c, "data.total_credits") is .Some(all) { r.cash("Balance", .Some(std.num.max<f64>(all - (num(c, "data.total_usage") ?? 0.0), 0.0)), "USD") }
+    if !yes(v, "data.is_management_key") {
+        r.cash("Spent this month", num(v, "data.usage_monthly"), "USD")
+        r.cash("Spent this week", num(v, "data.usage_weekly"), "USD")
+        r.cash("Spent today", num(v, "data.usage_daily"), "USD")
+    }
+    r
+}
+
+fn ask_parallel(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.post("https://platform.parallel.ai/api/rpc/billing/payments/refresh-balance", "${cookie(t.key("COOKIE"), "")}\nOrigin: https://platform.parallel.ai", "{}")?
+    if text(v, "kind") != "ok" { fail strange() }
+    let r = Reading {}
+    r.cash("Balance", cents(v, "data.balance"), "USD")
+    if (num(v, "data.pendingDebitBalanceCents") ?? 0.0) != 0.0 { r.cash("Pending", cents(v, "data.pendingDebitBalanceCents"), "USD") }
+    r
+}
+
+fn ask_poe(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.poe.com/usage/current_balance", bearer(t.key("POE_API_KEY")))?
+    let r = Reading {}
+    r.count("Balance", num(v, "current_point_balance"), "points")
+    r
+}
+
+/// Its page only serves to know who you are.
+fn ask_replicate(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = cookie(t.key("COOKIE"), "")
+    let a = t.raw("GET", "https://replicate.com/account/billing", "$heads\nAccept: text/html", "")
+    if a.status >= 300 && a.status < 400 { fail signed_out() }
+    if a.status != 200 { let _ = opened(a)? }
+    let who: str = ""
+    let rest = after_mark(a.body, "react-component-props")
+    while who.is_empty() && !rest.is_empty() {
+        if holder(parse(before_mark(after_mark(rest, ">"), "</script>")), "account") is .Some(o) {
+            let name = text(o, "account.username")
+            let kind: str = if text(o, "account.kind") == "organization" { "organizations" } else { "users" }
+            if !name.is_empty() { who = "$kind/${escaped(name)}" }
+        }
+        rest = after_mark(rest, "react-component-props")
+    }
+    if who.is_empty() { fail signed_out() }
+    let v = t.get("https://replicate.com/api/$who/invoices", heads)?
+    let r = Reading {}
+    for i in members(v, "invoices") {
+        let ended = moment(i, "ended_before")
+        if text(i, "type") == "monthly-usage" && (ended == 0 || ended > t.now) && r.notes.is_empty() { r.cash("Spent this month", num(i, "total_cost_before_adjustments"), "USD") }
+    }
+    r.cash("Balance", num(t.maybe("https://replicate.com/api/$who/unused-credit", heads), "unused_credit"), "USD")
+    r
+}
+
+fn ask_sailresearch(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.sailresearch.com/v2/usage/summary?range=30d", bearer(t.key("SAIL_API_KEY")))?
+    if no(v, "available") { fail said("Sail Research does not tell its figures right now.") }
+    if no(v, "has_metronome_customer") { fail said("There is no billing on this account.") }
+    let r = Reading {}
+    if !yes(v, "balance_unavailable") { r.cash("Balance", cents(v, "balance"), "USD") }
+    let over = text(v, "effective_range")
+    r.cash(if over == "30d" { "Spent, 30 days" } else if over == "period" { "Spent this period" } else { "Spent, $over" }, cents(v, "period_spend"), "USD")
+    r
+}
+
+fn ask_sofya(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://sofya.co/v1/auth/me", bearer(t.key("SOFYA_API_KEY")))?
+    let free = yes(v, "is_free_tier")
+    let r = Reading { plan: if free { "Free" } else if no(v, "is_free_tier") { "Pay as you go" } else { "" } }
+    r.count("Balance", num(v, "credits"), "credits")
+    if (num(v, "purchased_credits") ?? 0.0) > 0.0 {
+        r.count("From the plan", num(v, "plan_credits"), "credits")
+        r.count("Bought", num(v, "purchased_credits"), "credits")
+    }
+    let to = moment(v, "credits_reset_at")
+    if free && to > 0 { r.note("Refill", day_text(to)) }
+    r
+}
+
+fn ask_soniox(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("SONIOX_ORG_API_KEY"))
+    let words: str = "This key may not read the balance and the usage of the organization."
+    let v = t.allowed("https://api.soniox.com/v1/organization/balance", heads, words)?
+    let u = t.allowed("https://api.soniox.com/v1/organization/usage/monthly", heads, words)?
+    let r = Reading {}
+    let to = next_month(instant("${text(u, "month")}-01"))
+    let of = num(u, "monthly_budget_usd") ?? 0.0
+    if of > 0.0 { r.budget("", num(u, "usage_usd") ?? 0.0, of, "USD", to, month_before(to)) } else { r.cash("Spent this month", num(u, "usage_usd"), "USD") }
+    if !yes(v, "invoice_billing_enabled") { r.cash("Balance", num(v, "available_balance_usd"), "USD") }
+    r
+}
+
+fn ask_tavily(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.tavily.com/usage", bearer(t.key("TAVILY_API_KEY")))?
+    let r = Reading { plan: text(v, "account.current_plan") }
+    r.part("Plan", num(v, "account.plan_usage") ?? 0.0, num(v, "account.plan_limit") ?? 0.0, "credits", 0, 30 * DAY)
+    r.part("This key", num(v, "key.usage") ?? 0.0, num(v, "key.limit") ?? 0.0, "credits", 0, 30 * DAY)
+    if num(v, "account.paygo_usage") is .Some(n) {
+        let of = num(v, "account.paygo_limit") ?? 0.0
+        if of > 0.0 { r.part("Pay as you go", n, of, "credits", 0, 0) } else { r.count("Pay as you go", .Some(n), "credits") }
+    }
+    r
+}
+
+fn ask_tinyapi(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://tinyapi.rest/api/user/credits", cookie(t.key("COOKIE"), ""))?
+    let r = Reading {}
+    r.count("Balance", num(v, "data.totalAvailable"), "credits")
+    r
+}
+
+fn ask_tripo(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://openapi.tripo3d.ai/v3/account/balance", bearer(t.key("TRIPO_API_KEY")))?
+    let r = Reading {}
+    r.count("Balance", num(v, "data.balance"), "credits")
+    if (num(v, "data.frozen") ?? 0.0) > 0.0 { r.count("Reserved", num(v, "data.frozen"), "credits") }
+    r
+}
+
+fn ask_trustedrouter(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://api.trustedrouter.com/v1/key", bearer(t.key("TRUSTEDROUTER_API_KEY")))?
+    let r = Reading {}
+    let of = millionths(v, "data.limit_microdollars") ?? 0.0
+    r.budget("Limit", of - (millionths(v, "data.limit_remaining_microdollars") ?? of), of, "USD", 0, 0)
+    r.cash("Spent this month", millionths(v, "data.usage_monthly_microdollars"), "USD")
+    r.cash("Spent this week", millionths(v, "data.usage_weekly_microdollars"), "USD")
+    r.cash("Spent today", millionths(v, "data.usage_daily_microdollars"), "USD")
+    r
+}
+
+fn ask_typesafe(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.get("https://console.typesafe.ai/api/billing/overview", "${cookie(t.key("COOKIE"), "")}\n${from_site("https://console.typesafe.ai", "/billing")}")?
+    let plan = text(v, "billing.plan")
+    let r = Reading { plan: if plan == "free_plan" { "Free" } else { title(plan) } }
+    r.cash("Balance", num(v, "billing.balance"), "USD")
+    let cycle = text(v, "billing.cycleLabel")
+    r.cash(if cycle.is_empty() { "Spent" } else { "Spent, $cycle" }, num(v, "billing.spent"), "USD")
+    r
+}
+
+/// A normal key only sees what is left, an admin key what was given as well.
+fn ask_venice(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("VENICE_API_KEY"))
+    let a = t.raw("GET", "https://api.venice.ai/api/v1/billing/balance", heads, "")
+    let r = Reading {}
+    if a.status == 401 || a.status == 403 {
+        let v = t.get("https://api.venice.ai/api/v1/api_keys/rate_limits", heads)?
+        if no(v, "data.accessPermitted") { r.limit("Credits", 100.0, 0, 0) }
+        r.cash("Balance", num(v, "data.balances.USD"), "USD")
+        r.count("DIEM", num(v, "data.balances.DIEM"), "")
+        return r
+    }
+    let v = opened(a)?
+    let of = num(v, "diemEpochAllocation") ?? 0.0
+    if no(v, "canConsume") { r.limit("Credits", 100.0, 0, 0) }
+    else if num(v, "balances.diem") is .Some(left) { if text(v, "consumptionCurrency") != "USD" { r.part("DIEM", of - left, of, "", 0, 0) } }
+    r.cash("Balance", num(v, "balances.usd"), "USD")
+    r.count("DIEM", num(v, "balances.diem"), "")
+    r
+}
+
+fn ask_vercel(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let v = t.allowed("https://ai-gateway.vercel.sh/v1/credits", bearer(t.key("AI_GATEWAY_API_KEY")), "This is not the AI Gateway key of a team.")?
+    let r = Reading {}
+    let of = num(v, "token_pass.window.limit") ?? 0.0
+    let used = num(v, "token_pass.window.used") ?? 0.0
+    let given = num(v, "token_pass.granted") ?? 0.0
+    let month = moment(v, "token_pass.resets_at")
+    let left = num(v, "token_pass.remaining") ?? -1.0
+    // The month may stop you before the five hours do.
+    let short = left >= 0.0 && left < of && left <= of - used
+    r.budget("", if short { of - left } else { used }, of, "USD", if short { month } else { moment(v, "token_pass.window.resets_at") }, 5 * HOUR)
+    if left >= 0.0 { r.budget("", std.num.max<f64>(given - left, 0.0), given, "USD", month, 30 * DAY) }
+    r.cash("Balance", num(v, "balance"), "USD")
+    r.cash("Spent, all time", num(v, "total_used"), "USD")
+    r
+}
+
+fn ask_vercel_budget(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("VERCEL_ACCESS_TOKEN"))
+    let me = text(t.get("https://api.vercel.com/v2/user", heads)?, "user.id")
+    if me.is_empty() { fail strange() }
+    let first: str = "https://api.vercel.com/ai-gateway/budgets/list?teamId=${escaped(t.key("VERCEL_TEAM_ID"))}&scopeType=user&limit=200"
+    let url = first.clone()
+    let r = Reading {}
+    let own = false
+    for page in 0..10u64 {
+        let v = t.allowed(url, heads, "This token has no access to this team.")?
+        for b in members(v, "budgets") {
+            let who = text(b, "scopeId")
+            if (who != me && who != "usr_$me") || !yes(b, "active") || yes(b, "archived") { continue }
+            // Yours comes before the one of everybody.
+            let usual = text(b, "source") == "default"
+            if own || (usual && !r.limits.is_empty()) { continue }
+            let (resets, long) = by_word(text(b, "refreshPeriod"), t.now)
+            r.limits = []
+            r.budget("Budget", num(b, "currentSpend") ?? 0.0, num(b, "limitAmount") ?? 0.0, "USD", resets, long)
+            own = !usual
+        }
+        let next = text(v, "nextCursor")
+        if own || next.is_empty() { break }
+        url = "$first&cursor=${escaped(next)}"
+    }
+    if r.limits.is_empty() { r.note("Budget", "None") }
+    r
+}
+
+/// Its cents are below zero when they are yours.
+fn ask_xai(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("XAI_MANAGEMENT_API_KEY"))
+    let site: str = "https://management-api.x.ai/v1/billing/teams/${escaped(t.key("XAI_TEAM_ID"))}"
+    let a = t.raw("GET", "$site/prepaid/balance", heads, "")
+    if a.status == 404 { fail said("This key is not of this team.") }
+    let .Some(owed) = cents(opened(a)?, "total.val") else { fail strange() }
+    let v = t.maybe("$site/postpaid/invoice/preview", heads)
+    let r = Reading {}
+    let spent: f64 = 0.0
+    if cents(v, "coreInvoice.amountAfterVat") is .Some(n) { spent = n - (cents(v, "coreInvoice.prepaidCreditsUsed.val") ?? 0.0) }
+    r.cash("Balance", .Some(-owed - spent), "USD")
+    if seek(v, "coreInvoice") is .Some(_) { r.cash("Spent this period", .Some(spent), "USD") }
+    r
+}
+
+fn ask_zenmux(t: Talk) -> Reading needs { mac.Web } fails { Refusal } {
+    let heads = bearer(t.key("ZENMUX_MANAGEMENT_API_KEY"))
+    let v = t.get("https://zenmux.ai/api/v1/management/subscription/detail", heads)?
+    if !yes(v, "success") { fail strange() }
+    let r = Reading { plan: title(text(v, "data.plan.tier")) }
+    let paths: [str; 2] = ["data.quota_5_hour", "data.quota_7_day"]
+    for i in 0..2u64 {
+        let at = paths[i].clone()
+        let .Some(share) = num(v, "$at.usage_percentage") else { continue }
+        let of = num(v, "$at.max_flows") ?? 0.0
+        let words = if of > 0.0 { "${amount(num(v, "$at.used_flows") ?? 0.0)} / ${amount(of)} flows" } else { "" }
+        r.limit_said("", share * 100.0, moment(v, "$at.resets_at"), if i == 0 { 5 * HOUR } else { WEEK }, words)
+    }
+    let status = text(v, "data.account_status")
+    if status != "healthy" { r.note("Status", title(status)) }
+    r.cash("Balance", num(t.maybe("https://zenmux.ai/api/v1/management/payg/balance", heads), "data.total_credits"), "USD")
+    r
+}

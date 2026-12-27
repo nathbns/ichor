@@ -1,0 +1,305 @@
+/// How the tools you add are asked: their address on the web, your key, and what of the answer becomes a limit,
+/// a plan or a sum of money. Each tool is then a few lines, in the files named `ask_*.blood`.
+namespace ichor
+
+/// Why a tool gave nothing.
+pub struct Refusal { pub trouble: Trouble, pub retry: i64 = 0, pub words: str = "" }
+
+/// Your values for one tool, and the time it is.
+pub struct Talk { pub given: Map<str, str>, pub now: i64 }
+
+fn Talk.key(t: Talk, name: str) -> str { t.given.lookup(name) ?? "" }
+
+fn said(words: str) -> Refusal { Refusal { trouble: .Said, words: words.clone() } }
+fn signed_out() -> Refusal { Refusal { trouble: .SignedOut } }
+fn strange() -> Refusal { Refusal { trouble: .Strange } }
+
+fn bearer(token: str) -> str { "Authorization: Bearer $token" }
+
+/// One question, whatever its answer is worth.
+fn Talk.raw(t: Talk, method: str, url: str, heads: str, body: str) -> mac.Answer needs { mac.Web } {
+    let all = "Accept: application/json\nUser-Agent: Ichor/$VERSION"
+    if !body.is_empty() && !heads.contains("Content-Type: ") { all.push("\nContent-Type: application/json") }
+    if !heads.is_empty() { all.push("\n$heads") }
+    mac.Web.ask(mac.Query { method: method.clone(), url: url.clone(), heads: all, body: body.clone() })
+}
+
+/// The JSON of a good answer.
+fn opened(a: mac.Answer) -> std.json.Value fails { Refusal } {
+    if a.status == 0 { fail Refusal { trouble: .Offline } }
+    if a.status == 401 || a.status == 403 { fail signed_out() }
+    if a.status == 429 { fail Refusal { trouble: .Busy, retry: a.retry } }
+    if a.status < 200 || a.status > 299 { fail Refusal { trouble: .Refused(a.status) } }
+    std.json.Value.parse(a.body) catch { std.json.Bad { .. } => fail strange() }
+}
+
+fn Talk.json(t: Talk, method: str, url: str, heads: str, body: str) -> std.json.Value needs { mac.Web } fails { Refusal } {
+    let a = t.raw(method, url, heads, body)
+    // A site that wants you to sign in again sends you to a page.
+    if heads.contains("Cookie: ") && ((a.status >= 300 && a.status < 400) || a.body.trim().starts_with("<")) { fail signed_out() }
+    opened(a)?
+}
+
+fn Talk.get(t: Talk, url: str, heads: str) -> std.json.Value needs { mac.Web } fails { Refusal } { t.json("GET", url, heads, "")? }
+
+fn Talk.post(t: Talk, url: str, heads: str, body: str) -> std.json.Value needs { mac.Web } fails { Refusal } { t.json("POST", url, heads, body)? }
+
+/// A question the rest can do without. Nothing at all is what it answers then.
+fn Talk.maybe(t: Talk, url: str, heads: str) -> std.json.Value needs { mac.Web } { t.get(url, heads) catch { Refusal { .. } => nothing() } }
+
+fn nothing() -> std.json.Value { std.json.Value.from_i64(0) }
+
+/// The address of a server of yours, without what follows its last slash.
+fn Talk.server(t: Talk, name: str, usual: str) -> str {
+    let s = t.key(name).trim().clone()
+    if s.is_empty() { s = usual.clone() }
+    // Your own Mac has no certificate to show.
+    if !s.contains("://") { s = if s.starts_with("127.") || s.starts_with("localhost") { "http://$s" } else { "https://$s" } }
+    while s.ends_with("/") { s = s[0..s.len() - 1].clone() }
+    s
+}
+
+/// What a site calls its cookie, from the one you pasted: its value alone, or the whole line of a browser.
+fn cookie(pasted: str, name: str) -> str {
+    let s = pasted.trim().clone()
+    if s.starts_with("Cookie: ") { s = s[8..s.len()].clone() }
+    if name.is_empty() || s.contains("$name=") || s.contains("; ") { "Cookie: $s" } else { "Cookie: $name=$s" }
+}
+
+/// The value of one cookie, "" when it is not there.
+fn crumb(pasted: str, name: str) -> str {
+    for part in pasted.split(";") {
+        let p = part.trim()
+        if p.starts_with("$name=") { return p[name.len() + 1..p.len()].clone() }
+    }
+    ""
+}
+
+/// For a value inside of an address.
+fn escaped(s: str) -> str {
+    let out: str = ""
+    let hex: str = "0123456789ABCDEF"
+    for b in std.bytes.of_str(s) {
+        let plain = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126
+        let one: [u8; 1] = [b]
+        if plain { out.push(std.text.from_utf8_lossy(one)) } else {
+            let (high, low) = ((b / 16).to_u64(), (b % 16).to_u64())
+            out.push("%${hex[high..high + 1]}${hex[low..low + 1]}")
+        }
+    }
+    out
+}
+
+// --- What it says -------------------------------------------------------------------------------
+
+/// The value at "data.plans.0.name".
+fn seek(v: view std.json.Value, path: str) -> Option<view std.json.Value> {
+    let here: view std.json.Value = v
+    for part in path.split(".") {
+        if here.is_array() {
+            let i = (try std.num.parse_u64(part)).ok() ?? std.u64.MAX
+            let .Some(next) = here.at_view(i) else { return .None }
+            here = next
+        } else {
+            let .Some(next) = here.get_view(part) else { return .None }
+            here = next
+        }
+    }
+    if here.is_null() { .None } else { .Some(here) }
+}
+
+fn yes(v: std.json.Value, path: str) -> bool { if seek(v, path) is .Some(b) { b.as_bool() ?? false } else { false } }
+
+/// "false" told, which is not the same as nothing told.
+fn no(v: std.json.Value, path: str) -> bool { if seek(v, path) is .Some(b) { !(b.as_bool() ?? true) } else { false } }
+
+/// How many there are in the list at `path`.
+fn count_of(v: std.json.Value, path: str) -> u64 { if seek(v, path) is .Some(l) { if l.is_array() { l.len() } else { 0 } } else { 0 } }
+
+/// All there is in the list, or in the object, at `path`.
+fn members(v: std.json.Value, path: str) -> Vec<std.json.Value> {
+    if path.is_empty() { return all_of(v) }
+    if seek(v, path) is .Some(all) { all_of(all) } else { [] }
+}
+
+fn all_of(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .Object { values, .. } { for i in 0..values.len() { out.push(values.get(i).clone()) } }
+    if v.is_array() { for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(x.to_owned()) } } }
+    out
+}
+
+/// The sum of one number of each.
+fn total_of(v: std.json.Value, path: str, name: str) -> f64 {
+    let sum: f64 = 0.0
+    for m in members(v, path) { sum += num(m, name) ?? 0.0 }
+    sum
+}
+
+/// The object that has something of this name, however deep it is, inside of a text as well.
+fn holder(v: std.json.Value, name: str) -> Option<std.json.Value> {
+    if v.is_object() && v.get_view(name) is .Some(_) { return .Some(v.clone()) }
+    if v.as_str_view() is .Some(s) {
+        if !(s.starts_with("{") || s.starts_with("[")) { return .None }
+        return holder(parse(s), name)
+    }
+    for m in members(v, "") { if holder(m, name) is .Some(x) { return .Some(x) } }
+    .None
+}
+
+/// The first of these that says something.
+fn first_text(v: std.json.Value, paths: [str]) -> str {
+    for p in paths { let s = text(v, p); if !s.is_empty() { return s } }
+    ""
+}
+
+/// Every number of a text: "$$1,030 of 2h" has two.
+fn numbers(s: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let one: str = ""
+    for b in std.bytes.of_str("$s ") {
+        let digit = b >= 48 && b <= 57
+        if digit || (b == 46 && !one.is_empty() && !one.contains(".")) {
+            let c: [u8; 1] = [b]
+            one.push(std.text.from_utf8_lossy(c))
+        } else if b != 44 || one.is_empty() {
+            if !one.is_empty() { out.push((try std.num.parse_f64(if one.ends_with(".") { "${one}0" } else { one })).ok() ?? 0.0) }
+            one = ""
+        }
+    }
+    out
+}
+
+/// What comes after `mark`, "" when it is not there.
+fn after_mark(s: str, mark: str) -> str {
+    let i = s.find(mark) catch { NotFound => return "" }
+    s[i + mark.len()..s.len()].clone()
+}
+
+/// What comes before `mark`, all of it when it is not there.
+fn before_mark(s: str, mark: str) -> str {
+    let i = s.find(mark) catch { NotFound => return s.clone() }
+    s[0..i].clone()
+}
+
+// --- Days, in Greenwich -------------------------------------------------------------------------
+
+fn next_day(now: i64) -> i64 { (now / DAY + 1) * DAY }
+/// 1 January 1970 was a Thursday.
+fn next_monday(now: i64) -> i64 { let d = now / DAY; (d + 7 - (d + 3) % 7) * DAY }
+fn date_of(at: i64) -> std.time.Date { std.time.civil_from_days(at / DAY) }
+fn month_start(now: i64) -> i64 { (now / DAY - (date_of(now).day.to_i64() - 1)) * DAY }
+fn next_month(now: i64) -> i64 { month_start(month_start(now) + 32 * DAY) }
+/// "2026-12-27", then "2026-12-27T10:00:00Z".
+fn day_text(at: i64) -> str { std.time.format_date(date_of(at)) }
+fn time_text(at: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: at * 1000000000 }) }
+
+/// When something told by a word starts again, and how long it lasts.
+fn by_word(word: str, now: i64) -> (i64, i64) {
+    match std.text.lower(word) {
+        "daily" | "day" => (next_day(now), DAY)
+        "weekly" | "week" => (next_monday(now), WEEK)
+        "monthly" | "month" => (next_month(now), month_before(next_month(now)))
+        _ => (0, 0)
+    }
+}
+
+/// "1,250" or "12.5".
+fn amount(n: f64) -> str {
+    if n < 0.0 { return "-${amount(-n)}" }
+    let tenths = std.f64.floor(n * 10.0 + 0.5).to_u64()
+    if tenths % 10 == 0 || tenths >= 10000 { grouped((tenths + 5) / 10, false) } else { "${grouped(tenths / 10, false)}.${tenths % 10}" }
+}
+
+/// `long` is in seconds, 0 when nobody says. A name is only shown when the length does not say it all, or when
+/// there is another as long.
+fn Reading.limit(mut r: Reading, name: str, used: f64, resets: i64, long: i64) { r.limit_said(name, used, resets, long, "") }
+
+fn Reading.limit_said(mut r: Reading, name: str, used: f64, resets: i64, long: i64, words: str) {
+    let span: Span = if long == 5 * HOUR { .Session } else if long == DAY { .Day } else if long == WEEK { .Week }
+        else if long >= 28 * DAY && long <= 31 * DAY { .Month } else { .Other }
+    let taken = false
+    for l in r.limits { if l.span == span && l.about.is_empty() { taken = true } }
+    r.limits.push(Limit { span, about: if span == .Other || taken { name.clone() } else { "" }, used: std.num.max<f64>(used, 0.0), resets, long, said: words.clone() })
+}
+
+/// Says the name of the last one, for when its length does not tell what it is.
+fn Reading.named(mut r: Reading, name: str) { if r.limits.len() > 0 { r.limits[r.limits.len() - 1].about = name.clone() } }
+
+/// The part used of so many of something. Nothing when there is no ceiling.
+fn Reading.part(mut r: Reading, name: str, used: f64, of: f64, unit: str, resets: i64, long: i64) {
+    if of <= 0.0 { return }
+    let words = "${amount(used)} / ${amount(of)}"
+    if !unit.is_empty() { words.push(" $unit") }
+    r.limit_said(name, used * 100.0 / of, resets, long, words)
+}
+
+/// The same with money.
+fn Reading.budget(mut r: Reading, name: str, used: f64, of: f64, unit: str, resets: i64, long: i64) {
+    if of > 0.0 { r.limit_said(name, used * 100.0 / of, resets, long, "${sum(used, unit)} / ${sum(of, unit)}") }
+}
+
+/// Unless it is there already under another name.
+fn Reading.note(mut r: Reading, name: str, value: str) {
+    if value.is_empty() || r.notes.len() >= 12 { return }
+    for n in r.notes { if n.value == value { return } }
+    r.notes.push(Note { name: name.clone(), value: value.clone() })
+}
+
+fn Reading.cash(mut r: Reading, name: str, n: Option<f64>, unit: str) { if n is .Some(x) { r.note(name, sum(x, unit)) } }
+
+/// Money: "$12.50", "€3.00" or "4.00 CNY".
+fn sum(n: f64, unit: str) -> str {
+    if n < 0.0 { return "-${sum(-n, unit)}" }
+    let s = money(n, false)
+    let u = std.text.upper(unit)
+    if u == "USD" || u.is_empty() { return s }
+    if u == "EUR" { s.replace("$", "€") } else { "${s.replace("$", "")} $u" }
+}
+
+// --- From one process to the other --------------------------------------------------------------
+
+/// Without what would break a line in two.
+fn flat(s: str) -> str { s.replace("\t", " ").replace("\n", " ").replace("\r", " ").trim().clone() }
+
+/// What `ichor ask` prints: one thing a line, its parts between tabs.
+pub fn Reading.written(r: Reading) -> str {
+    let out: str = ""
+    if !r.plan.is_empty() { out.push("plan\t${flat(r.plan)}\n") }
+    for l in r.limits {
+        let span: str = match l.span { .Session => "session", .Day => "day", .Week => "week", .Month => "month", .Other => "other" }
+        out.push("limit\t$span\t${flat(l.about)}\t${l.used}\t${l.resets}\t${l.long}\t${flat(l.said)}\n")
+    }
+    for n in r.notes { out.push("note\t${flat(n.name)}\t${flat(n.value)}\n") }
+    out
+}
+
+pub fn Refusal.written(f: Refusal) -> str {
+    let kind: str = match f.trouble { .Offline => "offline", .SignedOut => "signed_out", .Busy => "busy", .Refused(n) => "status_$n", .Said => "said", .None | .Strange => "strange" }
+    "bad\t$kind\t${f.retry}\t${flat(f.words)}\n"
+}
+
+/// What a tool answers: a reading, or why there is none.
+pub enum Told { Fine(Reading), Bad { trouble: Trouble, retry: i64, words: str } }
+
+pub fn heard(body: str) -> Told {
+    let r = Reading {}
+    for line in body.lines() {
+        let p = line.split("\t")
+        if p[0] == "bad" && p.len() == 4 {
+            let trouble: Trouble = if p[1] == "offline" { .Offline } else if p[1] == "signed_out" { .SignedOut } else if p[1] == "busy" { .Busy }
+                else if p[1] == "said" { .Said } else if p[1].starts_with("status_") { .Refused(integer(p[1][7..p[1].len()])) } else { .Strange }
+            return .Bad { trouble, retry: integer(p[2]), words: p[3].clone() }
+        }
+        if p[0] == "plan" && p.len() == 2 { r.plan = p[1].clone() }
+        if p[0] == "note" && p.len() == 3 { r.notes.push(Note { name: p[1].clone(), value: p[2].clone() }) }
+        if p[0] == "limit" && p.len() == 7 {
+            let span: Span = if p[1] == "session" { .Session } else if p[1] == "day" { .Day } else if p[1] == "week" { .Week } else if p[1] == "month" { .Month } else { .Other }
+            r.limits.push(Limit { span, about: p[2].clone(), used: (try std.num.parse_f64(p[3])).ok() ?? 0.0, resets: integer(p[4]), long: integer(p[5]), said: p[6].clone() })
+        }
+    }
+    if r.limits.is_empty() && r.notes.is_empty() && r.plan.is_empty() { return .Bad { trouble: .Strange, retry: 0, words: "" } }
+    .Fine(r)
+}
+
+fn integer(s: str) -> i64 { (try std.num.parse_i64(s)).ok() ?? 0 }

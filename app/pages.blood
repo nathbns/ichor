@@ -1,0 +1,343 @@
+/// The pages under the board: the spending, the settings, and adding a tool.
+namespace ichor
+
+const LONG_H: f32 = 540.0
+
+pub fn State.height(s: State) -> f32 {
+    let h: f32 = match s.page {
+        .Board => board_height(s)
+        .Vial(i) => vial_height(s, i)
+        .Spend | .Settings | .Add => LONG_H
+        .Form(i) => form_height(s, i)
+    }
+    std.num.clamp<f32>(h, 120.0, std.num.max<f32>(s.room, 200.0))
+}
+
+// --- The spending -------------------------------------------------------------------------------
+
+/// The tool whose spending is on the screen: the one of the board, or the one there is.
+pub fn State.payer(s: State) -> Who {
+    if s.front() is .Some(f) { if s.seats[f].who == .Codex { return .Codex } }
+    .Claude
+}
+
+fn parts(mut v: ui.View<Msg>, key: str, title: str, all: Vec<Share>, s: State, look: Look) {
+    if all.is_empty() { return }
+    let most = std.num.max<f64>(all[0].cost, 0.01)
+    v.col(key, ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+        v.text("title", title, ink(mut v, 13.0, STRONG, look.ink))
+        for i in 0..std.num.min<u64>(all.len(), 8) {
+            v.col_at("part", i, ui.Box { h: .Fixed(29.0), gap: 5.0 }) { mut v =>
+                v.row("words", ui.Box { h: .Fixed(16.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text("name", fit(mut v, all[i].name, 12.5, TEXT, 170.0), ink(mut v, 12.5, TEXT, look.ink))
+                    v.space()
+                    v.text("tokens", many(all[i].tokens, s.fr), ink(mut v, 11.5, TEXT, look.faint))
+                    v.text("cost", money(all[i].cost, s.fr), ink(mut v, 12.5, STRONG, look.ink))
+                }
+                bar(mut v, "bar", all[i].cost / most, IN, look)
+            }
+        }
+    }
+}
+
+/// The last part of a path, which is what a folder is called.
+fn folder_name(path: str) -> str {
+    let all = path.split("/")
+    if all.is_empty() || path.is_empty() { return "?" }
+    all[all.len() - 1].clone()
+}
+
+fn spend_page(mut v: ui.View<Msg>, s: State, look: Look) {
+    let who = s.payer()
+    let days = RANGES[s.range]
+    let from = s.today() - days + 1
+    let all = s.spend.total(who, from, s.today())
+    v.row("title", ui.Box { h: .Fixed(HEAD_H), align: .Center, gap: 10.0, pad: ui.Insets { left: PAD - 4.0, right: PAD - 4.0 } }) { mut v =>
+        back_button(mut v, s, look)
+        v.text("name", who.name(), ink(mut v, 14.0, STRONG, look.ink))
+        v.space()
+        key_button(mut v, "copy", pick(s.fr, "Copier", "Copy"), pick(s.fr, "Copier en texte", "Copy as text"), look, .Copy)
+    }
+    v.scroll("body", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { bottom: 18.0 } }) { mut v =>
+        v.col("ranges", ui.Box { h: .Fixed(30.0), pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            v.row("all", ui.Box { h: .Fill, gap: 2.0, style: fill(mut v, look.glass, 9.0), pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
+                for i in 0..RANGES.len() {
+                    let on = i == s.range
+                    let label = if RANGES[i] == 365 { pick(s.fr, "1 an", "1 year") } else if s.fr { "${RANGES[i]} jours" } else { "${RANGES[i]} days" }
+                    let st = v.style(ui.Style {
+                        radius: 7.0, bg: .Some(if on { look.track } else { ui.Color.clear() }), hover_bg: .Some(if on { look.track } else { look.hover })
+                        color: .Some(if on { look.ink } else { look.soft }), font: ui.Font.aligned(12.0, if on { STRONG } else { TEXT }, .Center), pad: ui.Insets.xy(2.0, 0.0)
+                    })
+                    v.button_box("range$i", label, .Fixed((IN - 10.0) / 4.0), .Fill, st, .Range(i))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
+            }
+        }
+        let bars = s.spend.bars(who, s.today(), days, s.fr)
+        let costs: Vec<f64> = []
+        let names: Vec<str> = []
+        for one in bars { costs.push(one.sum.cost); names.push("${one.name}, ${money(one.sum.cost, s.fr)}") }
+        let here = chart_here(mut v, bars.len())
+        v.col("sum", ui.Box { h: .Hug, gap: 2.0, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            let shown = if here is .Some(i) { bars[i].sum.cost } else { all.cost }
+            let tokens = if here is .Some(i) { bars[i].sum.tokens } else { all.tokens }
+            let name = if here is .Some(i) { bars[i].name.clone() } else if s.fr { "${money(all.cost / days.to_f64(), s.fr)} par jour" } else { "${money(all.cost / days.to_f64(), s.fr)} a day" }
+            v.text("cost", money(shown, s.fr), ink(mut v, 30.0, STRONG, look.ink))
+            v.text("tokens", if s.fr { "${many(tokens, s.fr)} de jetons, $name" } else { "${many(tokens, s.fr)} tokens, $name" }, ink(mut v, 12.0, TEXT, look.soft))
+        }
+        chart(mut v, costs, names, here ?? (bars.len() - 1), 92.0, 1.0, look, .Spend)
+        parts(mut v, "models", pick(s.fr, "Modèles", "Models"), s.spend.shares(who, from, s.today(), false), s, look)
+        let places = s.spend.shares(who, from, s.today(), true)
+        for i in 0..places.len() { places[i].name = folder_name(places[i].name) }
+        parts(mut v, "places", pick(s.fr, "Dossiers", "Folders"), places, s, look)
+        v.col("note", ui.Box { h: .Hug, gap: 2.0, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            v.text("a", pick(s.fr, "Lu dans les journaux de ce Mac, au prix de l’API.", "Read in the journals of this Mac, at API prices."), ink(mut v, 11.0, TEXT, look.faint))
+            v.text("b", pick(s.fr, "Avec un abonnement, tu ne paies pas cette somme.", "With a plan, this is not what you pay."), ink(mut v, 11.0, TEXT, look.faint))
+        }
+    }
+}
+
+// --- The settings -------------------------------------------------------------------------------
+
+/// A row that opens a menu of macOS, with what is chosen on the right.
+fn choice(mut v: ui.View<Msg>, key: str, label: str, chosen: str, look: Look, ask: Ask) {
+    v.stack(key, ui.Box { h: .Fixed(ROW_H), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let _ = touch(mut v, "$label, $chosen", 8.0, false, look, .Menu(ask))
+        v.row("over", ui.Box { h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets.xy(PAD - 8.0, 0.0) }) { mut v =>
+            v.decorative()
+            v.text("label", label, ink(mut v, 13.0, TEXT, look.ink))
+            v.space()
+            if ask is .Tint {
+                dot(mut v, "drop", 10.0, look.full.top)
+            }
+            v.text("chosen", fit(mut v, chosen, 12.5, TEXT, 140.0), ink(mut v, 12.5, TEXT, look.soft))
+            chevron(mut v, "arrows", .Down, look.faint)
+        }
+    }
+}
+
+fn switch(mut v: ui.View<Msg>, key: str, label: str, on: bool, look: Look, f: Flip) {
+    v.stack(key, ui.Box { h: .Fixed(ROW_H), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let _ = touch(mut v, label, 8.0, false, look, .Change(f))
+        v.describe_switch(on)
+        v.row("over", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(PAD - 8.0, 0.0) }) { mut v =>
+            v.decorative()
+            v.text("label", label, ink(mut v, 13.0, TEXT, look.ink))
+            v.space()
+            knob(mut v, on, look)
+        }
+    }
+}
+
+/// Its name opens a menu, with its order and its key; the switch follows it or not.
+fn seat_row(mut v: ui.View<Msg>, i: u64, s: State, look: Look) {
+    let seat = s.seats[i]
+    v.stack_at("seat", i, ui.Box { h: .Fixed(ROW_H), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let _ = touch(mut v, "${seat.name}, ${pick(s.fr, "options", "options")}", 8.0, false, look, .Menu(.Seat(i)))
+        v.row("over", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(PAD - 8.0, 0.0) }) { mut v =>
+            v.text("label", fit(mut v, seat.name, 13.0, TEXT, 150.0), ink(mut v, 13.0, TEXT, look.ink))
+            v.decorative()
+            if !seat.here && seat.who != .Added { v.text("out", pick(s.fr, "pas connecté", "signed out"), ink(mut v, 11.5, TEXT, look.faint)); v.decorative() }
+            v.space()
+            v.stack("follow", ui.Box { w: .Fixed(44.0), h: .Fill }) { mut v =>
+                let st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, TEXT) })
+                v.button_box("action", if s.fr { "Suivre ${seat.name}" } else { "Follow ${seat.name}" }, .Fill, .Fill, st, .Follow(i))
+                v.describe_switch(seat.followed())
+                v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v =>
+                    v.decorative()
+                    knob(mut v, seat.followed(), look)
+                }
+            }
+        }
+    }
+}
+
+pub fn State.word_of(s: State, a: Ask) -> str {
+    let fr = s.fr
+    match a {
+        .Bar => {
+            if s.prefs.bar == "each" { return pick(fr, "Une icône par outil", "One icon per tool") }
+            if s.seat(s.prefs.bar) is .Some(i) { return s.seats[i].name.clone() }
+            pick(fr, "L’outil le plus bas", "The lowest tool")
+        }
+        .Beside => match s.prefs.beside { .Percent => pick(fr, "Ce qui reste", "What is left"), .Time => pick(fr, "Le temps avant le départ", "Time to the reset"), .Nothing => pick(fr, "Rien", "Nothing") }
+        .Tint => {
+            for t in TINTS { if t.key == s.prefs.liquid { return pick(fr, t.fr, t.en) } }
+            hex(tint_of(s.prefs.liquid))
+        }
+        .Every => every_word(s.prefs.every, fr)
+        .Low => if s.prefs.low == 0 { pick(fr, "Jamais", "Never") } else { if fr { "Sous ${s.prefs.low}\u{a0}%" } else { "Below ${s.prefs.low}%" } }
+        .Keys => if s.prefs.keys == 0 { pick(fr, "Aucun", "None") } else { SHORTCUTS[s.prefs.keys].name.clone() }
+        .Seat(i) => s.seats[i].name.clone()
+        .Option(k) => {
+            let .Form(o) = s.page else { return "" }
+            for c in s.offers[o].fields[k].options { if c.value == s.typed[k].value { return c.key.clone() } }
+            s.offers[o].fields[k].options[0].key.clone()
+        }
+    }
+}
+
+pub fn every_word(n: i64, fr: bool) -> str {
+    if n == BY_HAND { return pick(fr, "À la main", "By hand") }
+    if n == ADAPTIVE { return pick(fr, "Selon l’usage", "As you use it") }
+    if fr { "Toutes les ${n / 60} min" } else { "Every ${n / 60} min" }
+}
+
+fn settings_page(mut v: ui.View<Msg>, s: State, look: Look) {
+    title_row(mut v, pick(s.fr, "Réglages", "Settings"), s, look)
+    v.scroll("body", ui.Box { h: .Fill, pad: ui.Insets { bottom: 10.0 } }) { mut v =>
+        choice(mut v, "bar", pick(s.fr, "Icône", "Icon"), s.word_of(.Bar), look, .Bar)
+        choice(mut v, "beside", pick(s.fr, "Dans l’icône", "In the icon"), s.word_of(.Beside), look, .Beside)
+        choice(mut v, "liquid", pick(s.fr, "Couleur du liquide", "Colour of the liquid"), s.word_of(.Tint), look, .Tint)
+        choice(mut v, "keys", pick(s.fr, "Raccourci clavier", "Keyboard shortcut"), s.word_of(.Keys), look, .Keys)
+        choice(mut v, "every", pick(s.fr, "Actualiser", "Refresh"), s.word_of(.Every), look, .Every)
+        choice(mut v, "low", pick(s.fr, "Prévenir", "Warn"), s.word_of(.Low), look, .Low)
+        switch(mut v, "back", pick(s.fr, "Dire quand une limite repart", "Tell when a limit starts again"), s.prefs.back, look, .Back)
+        switch(mut v, "health", pick(s.fr, "Signaler les pannes des services", "Tell when a service is down"), s.prefs.health, look, .Health)
+        switch(mut v, "costs", pick(s.fr, "Calculer la dépense", "Work out the spending"), s.prefs.costs, look, .Costs)
+        if s.login >= 0 { switch(mut v, "login", pick(s.fr, "Ouvrir à la connexion", "Open at login"), s.login == 1, look, .Login) }
+        v.row("tools", ui.Box { h: .Fixed(44.0), align: .End, pad: ui.Insets { left: PAD, right: 9.0, bottom: 4.0 } }) { mut v =>
+            v.row("in", ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
+                v.text("text", pick(s.fr, "Outils", "Tools"), ink(mut v, 13.0, STRONG, look.ink))
+                v.space()
+                key_button(mut v, "add", pick(s.fr, "Ajouter", "Add"), pick(s.fr, "Ajouter un outil", "Add a tool"), look, .Go(.Add))
+            }
+        }
+        for i in 0..s.seats.len() { seat_row(mut v, i, s, look) }
+    }
+    rule(mut v, "rule", look)
+    v.row("foot", ui.Box { h: .Fixed(FOOT_H - 1.0), align: .Center, pad: ui.Insets { left: PAD, right: 9.0 } }) { mut v =>
+        v.text("version", "Ichor $VERSION", ink(mut v, 11.5, TEXT, look.faint))
+        v.space()
+        key_button(mut v, "quit", pick(s.fr, "Quitter", "Quit"), pick(s.fr, "Quitter", "Quit"), look, .Quit)
+    }
+}
+
+// --- Adding a tool ------------------------------------------------------------------------------
+
+fn entry(mut v: ui.View<Msg>, key: str, label: str, value: str, look: Look, send: |move str| -> Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0), radius: 8.0, focus_for: id, bg: .Some(if look.dark { look.glass } else { ui.Color.from_rgb(0xffffff, 0.55) }), color: .Some(if value.is_empty() { look.soft } else { look.ink })
+        border_w: 1.0, border: .Some(look.rim), font: ui.Font.sized(13.0, TEXT), caret_ink: .Some(look.full.top)
+    })
+    v.field(key, label, value, ui.FieldSpec { h: .Fixed(32.0), style: st }) { move t => send(move t) }
+}
+
+fn add_page(mut v: ui.View<Msg>, s: State, look: Look) {
+    title_row(mut v, pick(s.fr, "Ajouter un outil", "Add a tool"), s, look)
+    v.col("search", ui.Box { h: .Fixed(42.0), pad: ui.Insets { left: PAD, right: PAD, bottom: 10.0 } }) { mut v =>
+        entry(mut v, "field", if s.fr { "Chercher parmi ${s.offers.len()} outils" } else { "Search ${s.offers.len()} tools" }, s.search, look, |move t| Msg.Search(t))
+    }
+    rule(mut v, "rule", look)
+    v.scroll("body", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        let any = false
+        let asked = folded(s.search.trim())
+        for i in 0..s.offers.len() {
+            let o = s.offers[i]
+            if !asked.is_empty() && !folded(o.name).contains(asked) && !o.id.contains(asked) { continue }
+            any = true
+            let added = s.seat(o.id) is .Some(_)
+            v.stack_at("offer", i, ui.Box { h: .Fixed(ROW_H), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                let _ = touch(mut v, o.name, 8.0, false, look, .Go(.Form(i)))
+                v.row("over", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(PAD - 8.0, 0.0) }) { mut v =>
+                    v.decorative()
+                    v.text("name", fit(mut v, o.name, 13.0, TEXT, 200.0), ink(mut v, 13.0, TEXT, look.ink))
+                    v.space()
+                    if added { v.text("added", pick(s.fr, "ajouté", "added"), ink(mut v, 11.5, TEXT, look.faint)); v.spacer("gap", .Fixed(8.0), .Fill) }
+                    chevron(mut v, "go", .Right, look.faint)
+                }
+            }
+        }
+        if !any { v.row("none", ui.Box { h: .Fixed(60.0), align: .Center, justify: .Center }) { mut v => v.text("text", pick(s.fr, "Aucun outil de ce nom", "No tool of this name"), ink(mut v, 12.5, TEXT, look.soft)) } }
+    }
+}
+
+fn form_height(s: State, i: u64) -> f32 {
+    HEAD_H + 30.0 + s.offers[i].fields.len().to_f32() * 64.0 + 58.0
+}
+
+fn region_word(f: Field, s: State) -> str { if f.title == "Region" { pick(s.fr, "Région", "Region") } else { f.title.clone() } }
+
+fn form_page(mut v: ui.View<Msg>, i: u64, s: State, look: Look) {
+    let o = s.offers[i]
+    title_row(mut v, o.name, s, look)
+    v.scroll("body", ui.Box { h: .Fill, pad: ui.Insets { left: PAD, right: PAD, bottom: 14.0 } }) { mut v =>
+        let how: str = if o.fields.is_empty() { pick(s.fr, "Rien à saisir\u{a0}: il est déjà sur ce Mac.", "Nothing to type: it is on this Mac already.") } else { pick(s.fr, "Gardé dans un fichier que toi seul peux lire.", "Kept in a file only you can read.") }
+        v.row("how", ui.Box { h: .Fixed(30.0) }) { mut v => line(mut v, "text", if o.note.is_empty() { how } else { o.note.clone() }, 12.0, TEXT, IN, if o.note.is_empty() { look.soft } else { look.alarm }) }
+        for k in 0..o.fields.len() {
+            let f = o.fields[k]
+            if !f.options.is_empty() {
+                v.stack_at("field", k, ui.Box { h: .Fixed(44.0) }) { mut v =>
+                    let _ = touch(mut v, "${region_word(f, s)}, ${s.word_of(.Option(k))}", 8.0, false, look, .Menu(.Option(k)))
+                    v.row("over", ui.Box { h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                        v.decorative()
+                        v.text("title", region_word(f, s), ink(mut v, 12.0, MEDIUM, look.ink))
+                        v.space()
+                        v.text("chosen", s.word_of(.Option(k)), ink(mut v, 12.5, TEXT, look.soft))
+                        chevron(mut v, "arrows", .Down, look.faint)
+                    }
+                }
+                continue
+            }
+            v.col_at("field", k, ui.Box { h: .Fixed(64.0), gap: 5.0 }) { mut v =>
+                v.row("name", ui.Box { h: .Fixed(16.0), align: .Center }) { mut v =>
+                    v.text("title", fit(mut v, f.title, 12.0, MEDIUM, 200.0), ink(mut v, 12.0, MEDIUM, look.ink))
+                    v.space()
+                    if !f.required { v.text("free", pick(s.fr, "facultatif", "optional"), ink(mut v, 11.5, TEXT, look.faint)) }
+                }
+                let now = if k < s.typed.len() { s.typed[k].value.clone() } else { "" }
+                let hint = if s.kept.contains("${o.id}.${f.key}") { pick(s.fr, "Déjà enregistré, à remplacer ici", "Already kept, type to replace") } else if f.hint.is_empty() { f.title.clone() } else { f.hint.clone() }
+                entry(mut v, "field", fit(mut v, hint, 13.0, TEXT, IN - 26.0), now, look, |move t| Msg.Type { at: k, text: t })
+            }
+        }
+        v.row("end", ui.Box { h: .Fixed(44.0), align: .Center }) { mut v =>
+            if !o.page.is_empty() {
+                key_button(mut v, "open", pick(s.fr, "Trouver la clé", "Find the key"), pick(s.fr, "Trouver la clé sur son site", "Find the key on its site"), look, .Visit(o.page.clone()))
+            }
+            v.space()
+            let word = if s.seat(o.id) is .Some(_) { pick(s.fr, "Enregistrer", "Save") } else { pick(s.fr, "Ajouter", "Add") }
+            key_button_in(mut v, "keep", word, word, true, look, .Keep)
+        }
+    }
+}
+
+// --- The window ---------------------------------------------------------------------------------
+
+pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    if !s.open { return }
+    let h = s.height()
+    sh.window_with(ui.app.MAIN, "Ichor", ui.app.WindowSpec {
+        kind: .FloatingPanel { size: ui.app.Size.new(WIDE, h), origin: .Some(ui.app.Point.new(s.x, s.top - h)), close: .Close }
+        theme: if s.dark { .Dark } else { .Light }, motion: if s.calm { .Reduced } else { .Full }
+    })
+    // The countdowns.
+    sh.every("tick", std.time.seconds(20), .Tick)
+    // The colour to save.
+    if s.tinted > 0 { sh.every("settle", std.time.seconds(1), .Tick) }
+    if s.flows() { sh.every("flow", std.time.millis(if s.rising() { 40 } else { 110 }), .Flow) }
+}
+
+pub fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    let look = Look.of(s.dark, tint_of(s.prefs.liquid))
+    let tint = if s.dark { ui.Color.from_rgb(0x0c1211, 0.78) } else { ui.Color.from_rgb(0xffffff, 0.72) }
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Refresh)
+    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Go(.Settings))
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+    if s.page == .Board {
+        v.key(.Left, ui.Mods {}, .Step(-1))
+        v.key(.Right, ui.Mods {}, .Step(1))
+    }
+    if s.page is .Form(_) { v.key(.Enter, ui.Mods {}, .Keep) }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(tint) }) }) { mut v =>
+        match s.page {
+            .Board => board_page(mut v, s, look)
+            .Vial(i) => vial_page(mut v, i, s, look)
+            .Spend => spend_page(mut v, s, look)
+            .Settings => settings_page(mut v, s, look)
+            .Add => add_page(mut v, s, look)
+            .Form(i) => form_page(mut v, i, s, look)
+        }
+    }
+}

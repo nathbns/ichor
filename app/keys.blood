@@ -1,0 +1,145 @@
+/// The sessions the tools already have on this Mac. Ichor only reads them. It never renews one, since
+/// that would sign the tool itself out, and never writes one down.
+namespace ichor
+
+pub struct Key {
+    pub token: str = ""
+    /// The account it belongs to, for the tools that want to hear it.
+    pub account: str = ""
+    pub plan: str = ""
+    /// In seconds since 1970, 0 when it does not say.
+    pub until: i64 = 0
+}
+
+pub fn Key.is_good(k: Key, now: i64) -> bool { !k.token.is_empty() && (k.until == 0 || k.until > now + 30) }
+
+fn parse(s: str) -> std.json.Value {
+    std.json.Value.parse(s) catch { std.json.Bad { .. } => std.json.Value.from_i64(0) }
+}
+
+/// "team" on a "default_claude_max_5x" tier is "Team 5x".
+pub fn claude_plan(plan: str, tier: str) -> str {
+    let out = title(plan)
+    for size in ["5x", "20x"] { if tier.ends_with("_$size") { out.push(" $size") } }
+    out
+}
+
+pub fn claude_key(s: str) -> Key {
+    let v = parse(s)
+    let .Some(o) = v.get_view("claudeAiOauth") else { return Key {} }
+    Key {
+        token: text(o, "accessToken"), plan: claude_plan(text(o, "subscriptionType"), text(o, "rateLimitTier"))
+        until: moment(o, "expiresAt")
+    }
+}
+
+pub fn codex_key(s: str) -> Key {
+    let v = parse(s)
+    let .Some(t) = v.get_view("tokens") else { return Key {} }
+    let token = text(t, "access_token")
+    Key { until: inside(token).until, token, account: text(t, "account_id") }
+}
+
+pub fn copilot_key(s: str) -> Key {
+    let v = parse(s)
+    if v is .Object { values, .. } {
+        for i in 0..values.len() {
+            let token = text(values.get(i), "oauth_token")
+            if !token.is_empty() { return Key { token } }
+        }
+    }
+    Key {}
+}
+
+pub fn opencode_key(s: str) -> Key {
+    let v = parse(s)
+    let .Some(k) = v.get_view("opencode-go") else { return Key {} }
+    Key { token: text(k, "key"), plan: "Go" }
+}
+
+/// What a signed token says of itself.
+fn inside(token: str) -> Key {
+    let parts = token.split(".")
+    if parts.len() != 3 { return Key {} }
+    let v = parse(plain(parts[1]))
+    let who = text(v, "sub").split("|")
+    Key { account: who[who.len() - 1].clone(), until: moment(v, "exp") }
+}
+
+/// Base64 as web addresses write it, without its padding.
+fn plain(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hold: u32 = 0
+    let bits: u32 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let n: u8 = if c >= 65 && c <= 90 { c - 65 } else if c >= 97 && c <= 122 { c - 71 }
+            else if c >= 48 && c <= 57 { c + 4 } else if c == 45 || c == 43 { 62 } else if c == 95 || c == 47 { 63 } else { return "" }
+        hold = ((hold << 6) | n.to_u32()) & 0xffffff
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            out.push_byte(((hold >> bits) & 255).to_u8())
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn cursor_key(token: str) -> Key {
+    let k = inside(token.trim())
+    if k.account.is_empty() { return Key {} }
+    Key { token: token.trim(), account: k.account.clone(), until: k.until }
+}
+
+/// Empty when there is no such file, which is what a tool that is not there looks like.
+fn file(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+
+/// A password of the Keychain, through the tool that comes with macOS. macOS may ask you first.
+fn keychain(service: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/security")
+    cmd.args = ["find-generic-password", "-s", service.clone(), "-w"]
+    // Time enough to answer macOS.
+    cmd.timeout_ns = 60000000000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "" }
+    if out.status is .Code(0) { out.stdout.trim() } else { "" }
+}
+
+/// Codex and Claude Code can live somewhere else than in the home folder.
+fn folder(name: str, usual: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(name) ?? "${std.sys.Env.var_non_empty("HOME") ?? ""}/$usual"
+}
+
+/// `ask` lets a question from macOS come up, for what we may not read without one.
+pub fn find_key(who: Who, ask: bool) -> Key needs { std.sys.Fs, std.sys.Process, std.sys.Env, mac.Sys } {
+    let k = match who {
+        .Claude => {
+            let kept = claude_key(keychain("Claude Code-credentials"))
+            if kept.token.is_empty() { claude_key(file("${folder("CLAUDE_CONFIG_DIR", ".claude")}/.credentials.json")) } else { kept }
+        }
+        .Codex => codex_key(file("${folder("CODEX_HOME", ".codex")}/auth.json"))
+        .Copilot => {
+            let at = "${folder("XDG_CONFIG_HOME", ".config")}/github-copilot"
+            let kept = copilot_key(file("$at/apps.json"))
+            if kept.token.is_empty() { copilot_key(file("$at/hosts.json")) } else { kept }
+        }
+        .OpenCode => opencode_key(file("${folder("XDG_DATA_HOME", ".local/share")}/opencode/auth.json"))
+        .Cursor => {
+            // Cursor locks its own copy up. Its command line tool keeps one in the Keychain.
+            let kept = cursor_key(cursor_app())
+            if kept.token.is_empty() && ask { cursor_key(keychain("cursor-access-token")) } else { kept }
+        }
+        // Its own process finds what it needs.
+        .Added => Key {}
+    }
+    // A line break would let a broken file write headers of its own.
+    if k.token.contains("\n") || k.token.contains("\r") || k.account.contains("\n") || k.account.contains("\r") { return Key {} }
+    k
+}
+
+fn cursor_app() -> str needs { std.sys.Env, mac.Sys } {
+    let at = "${std.sys.Env.var_non_empty("HOME") ?? ""}/Library/Application Support/Cursor/User/globalStorage/state.vscdb"
+    let out: Vec<u8> = Vec.filled(8192, 0)
+    let n = mac.Sys.sqlite_item(std.bytes.of_str(at), std.bytes.of_str("cursorAuth/accessToken"), mut out)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(out[0..n.to_u64()])
+}

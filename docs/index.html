@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ichor: what’s left of your AI plans</title>
+<meta name="description" content="Your Claude, Codex, Copilot and 87 other limits in the menu bar of your Mac, as ASCII vials. Free and open source.">
+<meta name="color-scheme" content="dark light">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Ichor: what’s left of your AI plans">
+<meta property="og:description" content="Your Claude, Codex, Copilot and 87 other limits in the menu bar of your Mac, as ASCII vials. Free and open source.">
+<meta property="og:url" content="https://ichor.ben-soussan.com/">
+<meta property="og:image" content="https://ichor.ben-soussan.com/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://ichor.ben-soussan.com/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/OpenMono-ExtraCondensedBlack.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/OpenMono-SemiCondensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="ichor.js" defer></script>
+<noscript><style>aside, .js { display: none !important; }</style></noscript>
+</head>
+<body>
+<div class="light" id="light" aria-hidden="true"></div>
+<a class="skip" href="#install">Skip to the install command</a>
+<header>
+    <div class="wrap">
+        <a class="brand" href="#top"><svg class="vial-icon" id="live" aria-hidden="true"></svg>Ichor</a><span class="version">0.3.0</span>
+        <a class="quiet" href="https://github.com/nathbns/ichor">GitHub <svg class="out" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.2 7.8 7.6 2.4M3.4 2.2h4.4v4.4"/></svg></a>
+    </div>
+</header>
+<main class="wrap" id="top">
+    <section class="hero">
+        <h1>What’s <span id="poured">left</span> of your AI plans.</h1>
+        <p>Ichor lives in the menu bar of your Mac. It shows <a class="turn" href="#left-of-it">how much is left</a> of your Claude, Codex or Copilot plan, says <a class="turn" href="#last">if it will last</a>, and adds up <a class="turn" href="#spent">what you spent</a>. It knows <a class="turn" href="#tools">90 tools</a>.</p>
+        <p class="needs"><b>Free and open source.</b> MIT license. macOS 15 or later, Apple chip.</p>
+        <div class="tabs js" id="command-tabs"></div>
+        <div class="command"><code id="cmd">curl -fsSL <span class="end">https://ichor.ben-soussan.com/install.sh</span> <span class="end">| sh</span></code><button class="key main js" type="button" data-copy="cmd">Copy</button></div>
+        <p class="under" id="cmd-note">Downloads 2 MB, checks it, puts it in Applications and opens it. No password.</p>
+        <p class="links"><a href="https://github.com/nathbns/ichor">Star on GitHub <svg class="out" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.2 7.8 7.6 2.4M3.4 2.2h4.4v4.4"/></svg></a><a href="install.sh">Read the script <svg class="out" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.2 7.8 7.6 2.4M3.4 2.2h4.4v4.4"/></svg></a><a href="https://blood-lang.org">Written in Blood <svg class="out" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.2 7.8 7.6 2.4M3.4 2.2h4.4v4.4"/></svg></a></p>
+    </section>
+    <aside>
+        <div class="stand">
+            <canvas id="vial" aria-hidden="true"></canvas>
+            <p class="left" id="left"><b></b><span></span></p>
+        </div>
+    </aside>
+    <section class="band" id="left-of-it">
+        <div class="about"><h2>How much is left</h2>
+            <p>One number in the menu bar. The liquid goes down with your lowest limit: orange under 25%, red under 10%.</p>
+            <p>You get a notification when little is left, and another once it is back.</p></div>
+        <div class="demo">
+            <div class="tabs js" id="bar-tabs"></div>
+            <p class="hint">Your menu bar. <b>Drag the level under 10%, then back up.</b></p>
+            <div class="desk js"><div class="menubar" aria-hidden="true"><svg class="vial-icon" id="bar-icon"></svg><svg class="battery" viewBox="0 0 27 13"><rect x=".6" y=".6" width="22.8" height="11.8" rx="3.6"/><path d="M25.4 4.4v4.2"/><rect class="full" x="2.4" y="2.4" width="14" height="8.2" rx="2"/></svg><span>Sun Dec 27</span><span>11:00</span></div>
+                <div class="banner" id="banner" role="status"></div></div>
+            <input class="level js" id="level" type="range" min="0" max="100" value="64" aria-label="What is left">
+        </div>
+    </section>
+    <section class="band" id="last">
+        <div class="about"><h2>If it will last</h2>
+            <p>Ichor sets your pace against the clock, and tells you when you will run dry.</p>
+            <p>The thin line is a steady pace: above it, you have some to spare.</p></div>
+        <div class="demo">
+            <div class="tabs js" id="pace-tabs"></div>
+            <p class="hint">A week of Claude. <b>Drag the dot.</b></p>
+            <div class="pace js" id="pace"><canvas aria-hidden="true"></canvas><svg></svg></div>
+            <p class="says js" id="says" aria-live="polite"></p>
+        </div>
+    </section>
+    <section class="band" id="the-panel">
+        <div class="about"><h2>The panel</h2>
+            <p>This copy works like the real one. Only its numbers are made up.</p>
+            <p>You choose the colour of the liquid. Pick yours, the whole page follows.</p></div>
+        <div class="demo">
+            <div class="tabs js" id="panel-tabs"></div>
+            <p class="hint">One click on the icon. <b>Switch tools, click a vial, hover the chart.</b></p>
+            <div class="stage js"><div class="panel" id="panel"></div><ul class="colours" id="colours"></ul></div>
+        </div>
+    </section>
+    <section class="band" id="spent">
+        <div class="about"><h2>What you spent</h2>
+            <p>Your use of Claude Code and Codex at the prices of the API, read in the journals of your Mac.</p>
+            <p>With a plan, this is not what you pay. It is what you got out of it.</p></div>
+        <div class="demo">
+            <div class="tabs js" id="spent-tabs"></div>
+            <div class="js" id="bill"></div>
+        </div>
+    </section>
+    <section class="band" id="tools">
+        <div class="about"><h2>90 tools</h2>
+            <p>Five are found on their own. You add the others in the settings, most of them with their key.</p>
+            <p>When Claude, OpenAI, GitHub Copilot or Cursor is down, the panel says so.</p></div>
+        <div class="demo">
+            <p class="hint js">Is yours there? <b>Type its name.</b></p>
+            <div class="find js"><input id="find" type="search" placeholder="Search 90 tools" aria-label="Search 90 tools" autocomplete="off" spellcheck="false"><span id="found" role="status"></span></div>
+            <ul class="tools" id="tool-list"><li class="own">Claude</li><li class="own">Codex</li><li class="own">GitHub Copilot</li><li class="own">Cursor</li><li class="own">OpenCode Go</li><li>Abacus AI</li><li>abliteration.ai</li><li>Aerostack</li><li>ai&amp;</li><li>Aixy</li><li>Alibaba Coding Plan</li><li>Amp</li><li>Atlas Cloud</li><li>Augment</li><li>Bifrost</li><li>Charm Hyper</li><li>Chatbox AI</li><li>Chutes</li><li>ClawRouter</li><li>ClinePass</li><li>Command Code</li><li>Cosmic AI</li><li>Deepgram</li><li>DeepInfra</li><li>DeepSeek</li><li>Devin</li><li>DevPass</li><li>Doubao</li><li>Droid</li><li>ElevenLabs</li><li>Exa</li><li>fal</li><li>Fireworks</li><li>FLORA</li><li>Future AGI</li><li>Gemini CLI</li><li>GitKraken AI</li><li>Grok</li><li>Helmcode</li><li>Hugging Face</li><li>IBM Bob</li><li>Kilo</li><li>Kimi Code</li><li>Linkup</li><li>LiteLLM</li><li>LLM Proxy</li><li>llmman</li><li>Manus</li><li>Meshy</li><li>MiniMax</li><li>Mistral</li><li>Moonshot / Kimi</li><li>Morse</li><li>Munito</li><li>Neuralwatt</li><li>Ollama</li><li>OpenAI API</li><li>OpenRouter</li><li>Parallel</li><li>Perplexity</li><li>Poe</li><li>Proton Lumo</li><li>Qoder</li><li>Raycast</li><li>Replicate</li><li>Sail Research</li><li>Sakana AI</li><li>Sofya</li><li>Soniox</li><li>StepFun</li><li>sub2api</li><li>Synthetic</li><li>T3 Chat</li><li>Tavily</li><li>TinyApi</li><li>Trae CN</li><li>Tripo</li><li>TrustedRouter</li><li>TypeSafe</li><li>v0</li><li>Venice</li><li>Vercel AI budget</li><li>Vercel AI Gateway</li><li>Warp</li><li>xAI</li><li>Xiaomi MiMo</li><li>xKiro</li><li>z.ai / GLM</li><li>Zed</li><li>ZenMux</li></ul>
+        </div>
+    </section>
+    <section class="band" id="shell">
+        <div class="about"><h2>In the terminal</h2>
+            <p>The same numbers in your shell, and as JSON for your own scripts.</p></div>
+        <div class="demo">
+            <div class="tabs js" id="shell-tabs"></div>
+            <pre class="shell js" id="shell-out" tabindex="0" aria-label="What the command answers"></pre>
+        </div>
+    </section>
+    <section class="band" id="out">
+        <div class="about"><h2>What gets out</h2>
+            <p>Nothing goes to us. There is no account, and there are no analytics.</p></div>
+        <div class="demo">
+            <dl class="facts">
+                <div><dt>Your sessions</dt><dd>Read where your tools keep them, never changed. Each goes only to its own service.</dd></div>
+                <div><dt>Your keys</dt><dd>In a file only you can read. They are not encrypted.</dd></div>
+                <div><dt>Added tools</dt><dd>Each is asked in a process of its own, at its own address. Its key is never sent on to another site.</dd></div>
+            </dl>
+        </div>
+    </section>
+    <section class="band" id="install">
+        <div class="about"><h2>One line</h2>
+            <p>The same one updates it.</p></div>
+        <div class="demo">
+            <div class="command"><code id="cmd2">curl -fsSL <span class="end">https://ichor.ben-soussan.com/install.sh</span> <span class="end">| sh</span></code><button class="key main js" type="button" data-copy="cmd2">Copy</button></div>
+            <p class="under">To remove it, end the line with <code>| sh -s -- uninstall</code></p>
+        </div>
+    </section>
+    <footer>
+        <p>Ichor is what flows in the veins of the Greek gods in place of blood. This one is written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+        <p>Typeface <a href="https://openmono.com">OpenMono</a>.</p>
+    </footer>
+</main>
+<div class="skip" id="said" role="status"></div>
+</body>
+</html>

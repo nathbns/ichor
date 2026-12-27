@@ -1,0 +1,295 @@
+/// The board: the tools along the top, then the vials of one of them and what they mean.
+namespace ichor
+
+const TILE_H: f32 = 44.0
+const TILE_GAP: f32 = 4.0
+const SPLIT_H: f32 = 160.0
+const STACKED_H: f32 = 192.0
+const VERDICT_H: f32 = 52.0
+const NOTICE_H: f32 = 28.0
+const BIG_H: f32 = 64.0
+const BARS_H: f32 = 64.0
+const CHART_H: f32 = 106.0
+const EMPTY_H: f32 = 150.0
+
+fn columns(n: u64) -> u64 { if n == 2 || n == 4 { 2 } else { 3 } }
+
+fn tiles_height(n: u64) -> f32 {
+    if n < 2 { return 0.0 }
+    let rows = (n + columns(n) - 1) / columns(n)
+    12.0 + rows.to_f32() * TILE_H + (rows - 1).to_f32() * TILE_GAP + 8.0
+}
+
+/// Two vials have room for their words beside them; more have them underneath, at most four in a row.
+fn vials_across(n: u64) -> u64 { if n < 3 { 2 } else if n == 3 || n == 5 || n == 6 || n == 9 { 3 } else { 4 } }
+fn vials_height(n: u64) -> f32 { if n == 0 { 0.0 } else if n < 3 { SPLIT_H } else { ((n + vials_across(n) - 1) / vials_across(n)).to_f32() * STACKED_H } }
+
+fn spends(s: State, seat: Seat) -> bool {
+    s.prefs.costs && (seat.who == .Claude || seat.who == .Codex) && s.spend.total(seat.who, s.today() - 29, s.today()).tokens > 0
+}
+
+pub fn State.today(s: State) -> i64 { (s.now + s.zone) / DAY }
+
+/// A tool that only tells of money shows its first number large.
+fn has_big(seat: Seat) -> bool { seat.reading.limits.is_empty() && !seat.reading.notes.is_empty() }
+
+fn board_height(s: State) -> f32 {
+    let .Some(f) = s.front() else { return EMPTY_H + FOOT_H }
+    let seat = s.seats[f]
+    let h = tiles_height(s.board().len()) + HEAD_H + 8.0 + FOOT_H
+    if !seat.says(s.now, s.fr).is_empty() { h += NOTICE_H }
+    if !seat.incident.is_empty() { h += NOTICE_H }
+    h += vials_height(seat.reading.limits.len())
+    if !seat.reading.limits.is_empty() { h += VERDICT_H }
+    if has_big(seat) { h += BIG_H }
+    let rows = seat.reading.notes.len() - (if has_big(seat) { 1 } else { 0 })
+    if rows > 0 { h += rows.to_f32() * 24.0 + 8.0 }
+    if spends(s, seat) { h += CHART_H }
+    h
+}
+
+fn tile(mut v: ui.View<Msg>, i: u64, wide: f32, front: bool, s: State, look: Look) {
+    let seat = s.seats[i]
+    let left = seat.reading.lowest(s.now)
+    let known = seat.read_at > 0 && left >= 0.0
+    let number = if known { percent(left, s.fr) } else if seat.trouble != .None { "!" } else if seat.reading.notes.is_empty() { "…" } else { seat.reading.notes[0].value.clone() }
+    v.stack_at("tile", i, ui.Box { w: .Fixed(wide), h: .Fixed(TILE_H) }) { mut v =>
+        let _ = touch(mut v, "${seat.name}, $number", 10.0, front, look, .Show(i))
+        v.describe(if front { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("over", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.decorative()
+            if has_big(seat) {
+                coin(mut v, look)
+            } else { small_vial(mut v, if known { left } else { 0.0 }, look) }
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                v.text("name", fit(mut v, seat.name, 11.0, TEXT, wide - 41.0), ink(mut v, 11.0, TEXT, if front { look.ink } else { look.soft }))
+                v.row("under", ui.Box { h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    v.text("left", fit(mut v, number, 14.0, STRONG, wide - 50.0), ink(mut v, 14.0, STRONG, look.ink))
+                    if !seat.incident.is_empty() { dot(mut v, "down", 6.0, look.alarm) }
+                }
+            }
+        }
+    }
+}
+
+fn tiles(mut v: ui.View<Msg>, s: State, look: Look) {
+    let all = s.board()
+    let across = columns(all.len())
+    let wide = (WIDE - 20.0 - TILE_GAP * (across - 1).to_f32()) / across.to_f32()
+    v.col("tiles", ui.Box { h: .Fixed(tiles_height(all.len())), gap: TILE_GAP, pad: ui.Insets { left: 10.0, top: 12.0, right: 10.0, bottom: 7.0 } }) { mut v =>
+        let at: u64 = 0
+        while at < all.len() {
+            v.row_at("line", at, ui.Box { h: .Fixed(TILE_H), gap: TILE_GAP }) { mut v =>
+                for k in at..std.num.min<u64>(at + across, all.len()) { tile(mut v, all[k], wide, s.front() == .Some(all[k]), s, look) }
+            }
+            at += across
+        }
+    }
+    rule(mut v, "under tiles", look)
+}
+
+/// One limit: its vial and its words. Answers whether the mouse is on it.
+fn limit_vial(mut v: ui.View<Msg>, i: u64, n: u64, s: State, look: Look) -> bool {
+    let seat = s.seats[s.front() ?? 0]
+    let l = seat.reading.limits[i]
+    let left = l.left(s.now)
+    let split = n < 3
+    let across = vials_across(n)
+    let wide = (WIDE - 20.0) / across.to_f32()
+    let name = seat.reading.caption(i, s.fr)
+    let back = if l.resets > s.now { lasting(l.resets - s.now, s.fr) } else { "" }
+    let on = false
+    v.stack_at("limit", i, ui.Box { w: .Fixed(wide), h: .Fixed(if split { SPLIT_H } else { STACKED_H }) }) { mut v =>
+        on = touch(mut v, "${l.name(s.fr)}, ${percent(left, s.fr)}. ${l.back(s.now, s.fr)}", 14.0, false, look, .Go(.Vial(i)))
+        let number = if split { 27.0 } else { 17.0 }
+        if split {
+            v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { left: 2.0 } }) { mut v =>
+                v.decorative()
+                vial(mut v, Vial { wide: 13, high: 22, size: 6.5, left, even: l.even(s.now) }, s, look)
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text("name", fit(mut v, name, 12.5, MEDIUM, 78.0), ink(mut v, 12.5, MEDIUM, look.soft))
+                    v.text("left", percent(left, s.fr), ink(mut v, number, STRONG, look.ink))
+                    v.text("back", back, ink(mut v, 12.5, TEXT, look.soft))
+                }
+            }
+        } else {
+            v.col("over", ui.Box { h: .Fill, align: .Center, gap: 1.0, pad: ui.Insets { top: 6.0 } }) { mut v =>
+                v.decorative()
+                vial(mut v, Vial { wide: 13, high: 21, size: 5.5, left, even: l.even(s.now) }, s, look)
+                v.spacer("gap", .Fill, .Fixed(4.0))
+                v.text_box("left", percent(left, s.fr), .Fill, .Fixed(20.0), centred(mut v, number, STRONG, look.ink))
+                v.text_box("name", fit(mut v, name, 12.0, MEDIUM, wide - 6.0), .Fill, .Fixed(15.0), centred(mut v, 12.0, MEDIUM, look.soft))
+                v.text_box("back", back, .Fill, .Fixed(15.0), centred(mut v, 12.0, TEXT, look.soft))
+            }
+        }
+    }
+    on
+}
+
+/// Two lines that say what the vials mean: how it stands, then what comes next.
+pub fn Reading.verdict(r: Reading, now: i64, zone: i64, fr: bool) -> (str, str, bool) {
+    let first: Option<u64> = .None
+    let empty: Option<u64> = .None
+    let dry: i64 = 0
+    let next: Option<u64> = .None
+    for i in 0..r.limits.len() {
+        let l = r.limits[i]
+        if l.left(now) <= 0.0 && (empty is .None || l.resets > r.limits[empty ?? 0].resets) { empty = .Some(i) }
+        let at = l.dry_at(now)
+        if at > 0 && (dry == 0 || at < dry) { dry = at; first = .Some(i) }
+        if l.resets > now && (next is .None || l.resets < r.limits[next ?? 0].resets) { next = .Some(i) }
+    }
+    if empty is .Some(i) { return (if fr { "${r.caption(i, fr)}\u{a0}: vide" } else { "${r.caption(i, fr)} is empty" }, r.limits[i].comes_back(now, zone, fr), true) }
+    if first is .Some(i) {
+        let t = lasting(dry - now, fr)
+        return (if fr { "À ce rythme, vide dans $t" } else { "At this pace, empty in $t" }, "${r.caption(i, fr)}${pick(fr, "\u{a0}: ", ": ")}${lower_first(r.limits[i].comes_back(now, zone, fr))}", true)
+    }
+    let under = if next is .Some(i) { "${r.caption(i, fr)}${pick(fr, "\u{a0}: ", ": ")}${lower_first(r.limits[i].comes_back(now, zone, fr))}" } else { "" }
+    let low = r.lowest(now)
+    let said = if low >= 0.0 && low < 25.0 { pick(fr, "Il reste peu, mais ça tiendra", "Little is left, but it will last") } else { pick(fr, "Ça tiendra jusqu’au bout", "It will last") }
+    (said, under, false)
+}
+
+fn lower_first(s: str) -> str { if s.is_empty() { "" } else { "${std.text.lower(s[0..1])}${s[1..s.len()]}" } }
+
+/// "Repart dans 2 h 14, à 15:10".
+pub fn Limit.comes_back(l: Limit, now: i64, zone: i64, fr: bool) -> str {
+    let s = l.back(now, fr)
+    if l.resets <= now { return s }
+    let at = when(l.resets, now, zone, fr)
+    let today = (l.resets + zone) / DAY == (now + zone) / DAY
+    if fr { if today { "$s, à $at" } else { "$s, $at" } } else if today { "$s, at $at" } else { "$s, $at" }
+}
+
+/// The same two lines for one limit, while the mouse is on it.
+fn Limit.told(l: Limit, now: i64, zone: i64, fr: bool) -> (str, str, bool) {
+    let left = percent(l.left(now), fr)
+    let title = if fr { "${l.name(fr)}\u{a0}: reste $left" } else { "${l.name(fr)}: $left left" }
+    let at = l.dry_at(now)
+    if at > 0 { return (title, if fr { "Vide dans ${lasting(at - now, fr)}, elle repart dans ${lasting(l.resets - now, fr)}" } else { "Empty in ${lasting(at - now, fr)}, resets in ${lasting(l.resets - now, fr)}" }, true) }
+    let even = l.even(now)
+    if even > 1.0 { return (title, if fr { "À un rythme régulier, il resterait ${percent(even, fr)}" } else { "At a steady pace, ${percent(even, fr)} would be left" }, false) }
+    (title, l.comes_back(now, zone, fr), false)
+}
+
+fn notice(mut v: ui.View<Msg>, key: str, said: str, form: Option<u64>, s: State, look: Look) {
+    v.row(key, ui.Box { h: .Fixed(NOTICE_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+        dot(mut v, "dot", 7.0, look.alarm)
+        line(mut v, "said", said, 12.0, TEXT, IN - (if form is .None { 30.0 } else { 110.0 }), look.ink)
+        if form is .Some(i) {
+            v.space()
+            key_button(mut v, "change", pick(s.fr, "Changer", "Change"), pick(s.fr, "Changer la clé", "Change the key"), look, .Go(.Form(i)))
+        }
+    }
+}
+
+/// Thirty days as columns of liquid. The one under the mouse says its own.
+fn month(mut v: ui.View<Msg>, who: Who, s: State, look: Look) {
+    let from = s.today() - 29
+    let days = s.spend.days(who, from, 30)
+    let costs: Vec<f64> = []
+    let names: Vec<str> = []
+    for i in 0..30u64 { costs.push(days[i].cost); names.push("${day_name(from + i.to_i64(), s.fr)}, ${money(days[i].cost, s.fr)}") }
+    v.col("month", ui.Box { h: .Fixed(CHART_H) }) { mut v =>
+        let here = chart_here(mut v, 30)
+        let (name, value) = if here is .Some(i) {
+            (day_name(from + i.to_i64(), s.fr), "${money(days[i].cost, s.fr)} · ${many(days[i].tokens, s.fr)}")
+        } else { (pick(s.fr, "30 jours, au prix de l’API", "30 days, at API prices"), money(s.spend.total(who, from, s.today()).cost, s.fr)) }
+        v.row("top", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            v.text("name", name, ink(mut v, 12.0, TEXT, look.soft))
+            v.space()
+            v.text("value", value, ink(mut v, 12.5, STRONG, look.ink))
+        }
+        chart(mut v, costs, names, here ?? 29, BARS_H, s.risen_to(), look, .Spend)
+    }
+}
+
+/// "Il y a 2 min": there is little room before the buttons.
+fn age(seat: Seat, now: i64, fr: bool) -> str {
+    if seat.read_at == 0 { return "" }
+    let gone: i64 = now - seat.read_at
+    if gone < 60 { return pick(fr, "À jour", "Up to date") }
+    let t = lasting(gone, fr)
+    if fr { "Il y a $t" } else { "Read $t ago" }
+}
+
+fn board_foot(mut v: ui.View<Msg>, s: State, look: Look) {
+    rule(mut v, "rule", look)
+    v.row("foot", ui.Box { h: .Fixed(FOOT_H - 1.0), align: .Center, gap: 6.0, pad: ui.Insets { left: PAD, right: 10.0 } }) { mut v =>
+        if s.front() is .Some(f) { v.text("age", fit(mut v, age(s.seats[f], s.now, s.fr), 11.5, TEXT, 108.0), ink(mut v, 11.5, TEXT, look.faint)) }
+        v.space()
+        if s.front() is .Some(f) {
+            if !s.page_of(f).is_empty() { key_button(mut v, "web", "Web", pick(s.fr, "Voir sur le web", "See on the web"), look, .Visit(s.page_of(f))) }
+        }
+        key_button(mut v, "refresh", pick(s.fr, "Relire", "Refresh"), pick(s.fr, "Actualiser", "Refresh"), look, .Refresh)
+        key_button(mut v, "settings", pick(s.fr, "Réglages", "Settings"), pick(s.fr, "Réglages", "Settings"), look, .Go(.Settings))
+    }
+}
+
+/// Where a tool is told of on the web.
+fn State.page_of(s: State, i: u64) -> str {
+    let seat = s.seats[i]
+    if seat.who != .Added { return seat.who.page().clone() }
+    if s.offer(seat.id) is .Some(k) { s.offers[k].page.clone() } else { "" }
+}
+
+fn seat_board(mut v: ui.View<Msg>, f: u64, s: State, look: Look) {
+    let seat = s.seats[f]
+    let n = seat.reading.limits.len()
+    v.row("head", ui.Box { h: .Fixed(HEAD_H), align: .Center, pad: ui.Insets { left: PAD, top: 4.0, right: PAD } }) { mut v =>
+        v.text("name", seat.name, ink(mut v, 17.0, STRONG, look.ink))
+        v.space()
+        v.text("plan", fit(mut v, seat.reading.plan, 12.5, MEDIUM, 150.0), ink(mut v, 12.5, MEDIUM, look.soft))
+    }
+    let says = seat.says(s.now, s.fr)
+    if !says.is_empty() { notice(mut v, "says", says, if seat.who == .Added && seat.trouble == .SignedOut { s.offer(seat.id) } else { .None }, s, look) }
+    if !seat.incident.is_empty() { notice(mut v, "incident", seat.incident, .None, s, look) }
+    let on: Option<u64> = .None
+    if n > 0 {
+        let across = vials_across(n)
+        v.col("vials", ui.Box { h: .Fixed(vials_height(n)), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            let at: u64 = 0
+            while at < n {
+                v.row_at("line", at, ui.Box { h: .Hug }) { mut v =>
+                    for i in at..std.num.min<u64>(at + across, n) { if limit_vial(mut v, i, n, s, look) { on = .Some(i) } }
+                }
+                at += across
+            }
+        }
+        let (title, under, bad) = if on is .Some(i) { seat.reading.limits[i].told(s.now, s.zone, s.fr) } else { seat.reading.verdict(s.now, s.zone, s.fr) }
+        v.col("verdict", ui.Box { h: .Fixed(VERDICT_H), gap: 2.0, justify: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            line(mut v, "title", title, 14.0, STRONG, IN, if bad { look.alarm } else { look.ink })
+            line(mut v, "under", under, 12.5, TEXT, IN, look.soft)
+        }
+    }
+    let from: u64 = if has_big(seat) { 1 } else { 0 }
+    if from == 1 {
+        v.col("big", ui.Box { h: .Fixed(BIG_H), gap: 2.0, justify: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            v.text("value", fit(mut v, seat.reading.notes[0].value, 27.0, STRONG, IN), ink(mut v, 27.0, STRONG, look.ink))
+            v.text("name", fit(mut v, seat.reading.notes[0].name, 12.0, TEXT, IN), ink(mut v, 12.0, TEXT, look.soft))
+        }
+    }
+    if seat.reading.notes.len() > from {
+        v.col("notes", ui.Box { h: .Hug, pad: ui.Insets { left: PAD, right: PAD, bottom: 8.0 } }) { mut v =>
+            for i in from..seat.reading.notes.len() { fact(mut v, seat.reading.notes[i].name, i, seat.reading.notes[i].value, look) }
+        }
+    }
+    if spends(s, seat) { month(mut v, seat.who, s, look) }
+}
+
+fn board_page(mut v: ui.View<Msg>, s: State, look: Look) {
+    let front = s.front()
+    if s.board().len() > 1 { tiles(mut v, s, look) }
+    v.scroll("body", ui.Box { h: .Fill }) { mut v =>
+        if front is .Some(f) { v.col_at("tool", f, ui.Box { h: .Hug }) { mut v => seat_board(mut v, f, s, look) } } else {
+            v.col("none", ui.Box { h: .Fixed(EMPTY_H - 1.0), gap: 6.0, justify: .Center, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+                v.text("title", pick(s.fr, "Rien à suivre pour l’instant", "Nothing to follow yet"), ink(mut v, 15.0, STRONG, look.ink))
+                v.text("how", pick(s.fr, "Connecte-toi dans Claude Code, Codex ou Copilot,", "Sign in to Claude Code, Codex or Copilot,"), ink(mut v, 12.0, TEXT, look.soft))
+                v.text("how2", pick(s.fr, "ou ajoute un outil avec sa clé.", "or add a tool with its key."), ink(mut v, 12.0, TEXT, look.soft))
+                v.spacer("gap", .Fill, .Fixed(4.0))
+                key_button(mut v, "add", pick(s.fr, "Ajouter un outil", "Add a tool"), pick(s.fr, "Ajouter un outil", "Add a tool"), look, .Go(.Add))
+            }
+        }
+    }
+    board_foot(mut v, s, look)
+}

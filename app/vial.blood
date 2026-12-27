@@ -1,0 +1,184 @@
+/// A vial of a laboratory, in characters: a stopper, a metal ring, a neck, and the liquid that is left.
+namespace ichor
+
+struct Vial {
+    /// How many characters wide and high the glass is. `wide` is odd.
+    wide: u64
+    high: u64
+    /// The size of a character.
+    size: f32
+    left: f64
+    /// Where it would be at a steady pace, below 0 for no mark.
+    even: f64
+}
+
+/// The rows above the liquid: the stopper, the ring, the neck and the shoulder.
+const NECK: u64 = 6
+
+/// What a character is made of, which gives its colour.
+@derive(Copy, Eq)
+enum Matter { Nothing, Haze, Glass, Edge, Rubber, Steel, Shine, Mark, Deep, Dim, Mid, Bright, Foam, Alarm }
+
+/// From the darkest to the brightest, in how much of its place each covers.
+const RAMP: [u8; 9] = [46, 58, 59, 61, 43, 42, 35, 37, 64]
+
+fn Look.of_matter(look: Look, m: Matter, l: Liquid) -> ui.Color {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    match m {
+        .Nothing => ui.Color.clear()
+        .Haze => look.ink.with_alpha(if look.dark { 0.1 } else { 0.3 })
+        .Glass => look.ink.with_alpha(if look.dark { 0.3 } else { 0.66 })
+        .Edge => look.ink.with_alpha(if look.dark { 0.58 } else { 0.9 })
+        .Rubber => ui.Color.from_rgb(if look.dark { 0x6b7476 } else { 0x4a5456 }, 1.0)
+        .Steel => ui.Color.from_rgb(if look.dark { 0x9aa4a5 } else { 0x6d7879 }, 1.0)
+        .Shine => ui.Color.from_rgb(if look.dark { 0xf2f7f6 } else { 0x2a3334 }, 1.0)
+        .Mark => look.ink
+        .Alarm => look.alarm
+        .Deep => ui.Color.mix_srgb(l.deep, ui.Color.from_rgb(if look.dark { 0x0c1211 } else { 0xffffff }, 1.0), if look.dark { 0.3 } else { 0.25 })
+        .Dim => if look.dark { ui.Color.mix_srgb(l.deep, l.top, 0.2) } else { l.deep }
+        .Mid => ui.Color.mix_srgb(l.deep, l.top, if look.dark { 0.62 } else { 0.35 })
+        .Bright => if look.dark { l.top } else { ui.Color.mix_srgb(l.deep, l.top, 0.55) }
+        .Foam => if look.dark { ui.Color.mix_srgb(l.top, white, 0.6) } else { l.deep }
+    }
+}
+
+/// 1 at `at`, fading over `wide` on both sides.
+fn band(u: f64, at: f64, wide: f64) -> f64 { let d = (u - at) / wide; 1.0 / (1.0 + d * d * d * d) }
+
+/// How bright the glass or the metal is across, from -1 to 1: two tall lights stand beside it.
+fn lit(u: f64) -> f64 { 0.18 + 0.75 * band(u, -0.5, 0.2) + 0.45 * band(u, 0.58, 0.14) }
+
+fn tone(b: f64) -> Matter { if b < 0.33 { .Deep } else if b < 0.5 { .Dim } else if b < 0.68 { .Mid } else { .Bright } }
+
+fn of_ramp(b: f64) -> u8 { RAMP[std.num.clamp<f64>(b * 9.0, 0.0, 8.0).to_u64()] }
+
+/// The character at one place of a full vial, `x` across and `y` down. `level` is 0 to 1, `t` counts the frames.
+fn Vial.at(a: Vial, x: u64, y: u64, level: f64, t: f64) -> (u8, Matter) {
+    let last = a.wide - 1
+    let u = x.to_f64() * 2.0 / last.to_f64() - 1.0
+    let side = x == 0 || x == last
+    // The stopper.
+    if y < 2 {
+        if x < 2 || x > last - 2 { return if y == 1 && (x == 1 || x == last - 1) { (if x == 1 { 40 } else { 41 }, .Rubber) } else { (32, .Nothing) } }
+        if y == 0 && (x == 2 || x == last - 2) { return (32, .Nothing) }
+        return (if lit(u) > 0.6 { 37 } else { 35 }, if lit(u) > 0.75 { .Steel } else { .Rubber })
+    }
+    // The ring.
+    if y < 4 {
+        if side { return (32, .Nothing) }
+        let b = lit(u)
+        return (if y == 3 { of_ramp(b * 0.5 + 0.35) } else { of_ramp(b * 0.8 + 0.1) }, if b > 0.6 { .Shine } else if b > 0.3 { .Steel } else { .Rubber })
+    }
+    // The neck, then the shoulder.
+    if y == 4 { return if x == 3 || x == last - 3 { (124, .Edge) } else if x == 4 { (58, .Haze) } else { (32, .Nothing) } }
+    if y == 5 {
+        if x == 1 || x == last - 1 { return (46, .Edge) }
+        if x == 2 || x == last - 2 { return (58, .Edge) }
+        return if x == 3 || x == last - 3 { (39, .Edge) } else { (32, .Nothing) }
+    }
+    let rows = a.high - NECK - 1
+    let row = y - NECK
+    // The bottom, thick and full of light.
+    if row == rows {
+        if side { return (if x == 0 { 96 } else { 39 }, .Edge) }
+        return (if x == 1 || x == last - 1 { 61 } else { of_ramp(lit(u) * 0.4 + 0.5) }, if level <= 0.0 { .Glass } else if lit(u) > 0.5 { .Bright } else { .Mid })
+    }
+    if side { return (124, if lit(u) > 0.2 { .Edge } else { .Glass }) }
+    // How far under the surface, in rows.
+    let wave = std.f64.sin(u * 3.2 + t * 0.16) * 0.22
+    let deep = row.to_f64() + 1.0 - (1.0 - level) * rows.to_f64()
+    if deep + wave * (if level < 0.985 { 1.0 } else { 0.0 }) <= 0.0 || level <= 0.0 {
+        // Air. The scale is on the right.
+        for k in 1..4u64 { if x == last - 1 && row + 1 == (rows * k + 2) / 4 { return (43, .Glass) } }
+        if x == 2 && row > 0 { return (58, .Haze) }
+        if x == last - 3 && row % 3 == 1 { return (46, .Haze) }
+        return (32, .Nothing)
+    }
+    if deep <= 1.0 && level < 0.985 { return (126, .Foam) }
+    // Bubbles, each at its own pace.
+    for k in 0..3u64 {
+        let pace = 0.035 + k.to_f64() * 0.017
+        let turn = t * pace + k.to_f64() * 5.3
+        let up = turn - std.f64.floor(turn / rows.to_f64()) * rows.to_f64()
+        let col = 3 + (k * 5 + (turn / rows.to_f64()).to_u64() * 3) % (last - 5)
+        if x == col && row == (rows.to_f64() - 1.0 - up).to_u64() && deep > 1.4 { return (if up > rows.to_f64() * 0.4 { 111 } else { 46 }, .Foam) }
+    }
+    let flow = std.f64.sin(u * 2.6 + t * 0.05 + std.f64.sin(row.to_f64() * 0.8 - t * 0.09) * 1.7)
+    let floor = (row + 1).to_f64() / rows.to_f64()
+    let b = lit(u) * 0.58 + 0.29 + flow * 0.12 + band(floor, 1.06, 0.14) * 0.2
+    (of_ramp(b), tone(b))
+}
+
+/// How many pictures the liquid takes to rise.
+const RISE: u64 = 26
+
+/// Whether the liquid moves, and whether it is still rising.
+fn State.flows(s: State) -> bool {
+    if s.page != .Board || s.calm || s.low_power { return false }
+    if s.front() is .Some(f) { !s.seats[f].reading.limits.is_empty() } else { false }
+}
+
+fn State.rising(s: State) -> bool { s.frame - s.poured < RISE }
+
+/// From 0 to 1 as the vials fill up, fast then slower. It steps with the pictures of the liquid: characters
+/// need no more, and the screen would ask for a hundred a second.
+fn State.risen_to(s: State) -> f64 {
+    if s.calm || s.low_power { return 1.0 }
+    if !s.risen { return 0.0 }
+    if !s.rising() { return 1.0 }
+    let rest = 1.0 - (s.frame - s.poured).to_f64() / RISE.to_f64()
+    1.0 - rest * rest * rest
+}
+
+/// Draws one, with a mark on its right where a steady pace would be.
+fn vial(mut v: ui.View<Msg>, a: Vial, s: State, look: Look) {
+    let level = a.left / 100.0 * s.risen_to()
+    let font = ui.Font.sized(a.size, ART)
+    let step = v.measure_text("MMMMMMMMMM", font) / 10.0
+    let line = a.size * 1.02
+    let liquid = look.liquid(a.left)
+    let rows = a.high - NECK - 1
+    let mark = if a.even > 1.0 && a.even < 99.0 { NECK + std.num.min<u64>(((1.0 - a.even / 100.0) * rows.to_f64()).to_u64(), rows - 1) } else { 0 }
+    let t = s.frame.to_f64()
+    v.stack("vial", ui.Box { w: .Fixed(step * (a.wide + 4).to_f32()), h: .Fixed(line * a.high.to_f32()) }) { mut v =>
+        v.decorative()
+        // The light that comes through the liquid, behind its characters.
+        let deep = level.to_f32() * rows.to_f32() * line
+        v.col("glow", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: step * 2.7, right: step * 2.7, bottom: line * 0.3 } }) { mut v =>
+            if deep > 0.5 {
+                let r = line * 0.9
+                let st = v.style(ui.Style {
+                    radii: .Some(ui.CornerRadii.new(0.0, 0.0, r, r)), bg: .Some(liquid.deep.with_alpha(0.2))
+                    gradient: .Some(ui.Gradient { from: liquid.deep.with_alpha(if look.dark { 0.24 } else { 0.24 }), to: liquid.deep.with_alpha(if look.dark { 0.56 } else { 0.5 }), vertical: true })
+                })
+                v.rect("light", ui.Box { w: .Fill, h: .Fixed(deep + line * 0.7), style: st })
+            }
+        }
+        v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v => for y in 0..a.high {
+            v.row_at("line", y, ui.Box { w: .Fill, h: .Fixed(line) }) { mut v =>
+                v.spacer("in", .Fixed(step * 2.0), .Fill)
+                let some: Vec<u8> = []
+                let now: Matter = .Nothing
+                let runs: u64 = 0
+                for x in 0..a.wide + 2 {
+                    let (c, m) = if x < a.wide { a.at(x, y, level, t) } else if y == mark && y > 0 && x == a.wide { (60u8, Matter.Mark) } else { (32u8, Matter.Nothing) }
+                    if m != now && some.len() > 0 {
+                        run(mut v, runs, some, now, liquid, font, step, line, look)
+                        runs += 1
+                        some.clear()
+                    }
+                    now = m
+                    some.push(c)
+                }
+                run(mut v, runs, some, now, liquid, font, step, line, look)
+            }
+        } }
+    }
+}
+
+/// Neighbours of the same colour, in one piece.
+fn run(mut v: ui.View<Msg>, i: u64, some: Vec<u8>, m: Matter, l: Liquid, font: ui.Font, step: f32, line: f32, look: Look) {
+    let wide = step * some.len().to_f32()
+    if m == .Nothing { v.spacer("run$i", .Fixed(wide), .Fill); return }
+    v.text_box("run$i", std.text.from_utf8_lossy(some[0..some.len()]), .Fixed(wide), .Fixed(line * 1.4), v.style(ui.Style { font, color: .Some(look.of_matter(m, l)) }))
+}

@@ -1,0 +1,218 @@
+/// What was spent, by day, by model and by folder, at the prices of the API.
+namespace ichor
+
+/// One day of one model in one folder.
+@derive(Copy)
+pub struct Cell {
+    pub who: Who
+    /// Days since 1970, where this Mac is.
+    pub day: i64
+    /// In `Spend.names`.
+    pub model: u64
+    pub place: u64
+    pub answers: u64 = 0
+    pub tokens: u64 = 0
+    pub cost: f64 = 0.0
+}
+
+pub struct Spend {
+    pub names: Vec<str> = []
+    pub cells: Vec<Cell> = []
+}
+
+const TABLE_MARK: str = "ichor spend 1"
+
+/// The day it is here, days since 1970.
+pub fn day_of(at: i64) -> i64 needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: at * 1000000000 }
+    let here = std.time.local(t) catch { std.sys.IoError { .. } => std.time.utc(t) }
+    std.time.days_from_civil(here.date)
+}
+
+fn index_of(mut names: Vec<str>, mut known: Map<str, u64>, s: str) -> u64 {
+    if known.lookup(s) is .Some(i) { return i }
+    names.push(s.clone())
+    known.insert(s.clone(), names.len() - 1)
+    names.len() - 1
+}
+
+pub fn count(all: Vec<Journal>, prices: Map<str, Price>) -> Spend needs { std.sys.Clock } {
+    let out = Spend {}
+    let known: Map<str, u64> = Map.new()
+    let seen: Set<u64> = Set.new()
+    let days: Map<u32, i64> = Map.new()
+    let cells: Map<u64, u64> = Map.new()
+    for j in all {
+        let at: Vec<u64> = []
+        let cost: Vec<Option<Price>> = []
+        for n in j.names {
+            at.push(index_of(mut out.names, mut known, n))
+            cost.push(prices.lookup(plain_model(n)))
+        }
+        // The last time an answer is written is the complete one.
+        let i = j.uses.len()
+        while i > 0 {
+            i -= 1
+            let u = j.uses[i]
+            if !seen.insert(u.id) { continue }
+            // No place on Earth is off by less than a quarter of an hour.
+            let quarter = u.at / 900
+            let day: i64 = 0
+            if days.lookup(quarter) is .Some(d) { day = d } else {
+                day = day_of(u.at.to_i64())
+                days.insert(quarter, day)
+            }
+            let model = at[u.model.to_u64()]
+            let place = at[u.place.to_u64()]
+            let key = (std.num.max<i64>(day, 0).to_u64() << 44) | (model << 24) | (place << 4) | (if j.who == .Codex { 1 } else { 0 })
+            let cell: u64 = 0
+            if cells.lookup(key) is .Some(n) { cell = n } else {
+                cell = out.cells.len()
+                out.cells.push(Cell { who: j.who, day, model, place })
+                cells.insert(key, cell)
+            }
+            out.cells[cell].answers += 1
+            out.cells[cell].tokens += u.input.to_u64() + u.output.to_u64() + u.read.to_u64() + u.keep.to_u64() + u.hold.to_u64()
+            if cost[u.model.to_u64()] is .Some(p) { out.cells[cell].cost += p.of(u) }
+        }
+    }
+    out
+}
+
+/// A table for the panel, which leaves the reading to another process.
+pub fn Spend.written(s: Spend) -> str {
+    let out = "$TABLE_MARK\n"
+    for n in s.names { out.push("n\t${n.replace("\t", " ").replace("\n", " ")}\n") }
+    for c in s.cells { out.push("c\t${c.who.key()}\t${c.day}\t${c.model}\t${c.place}\t${c.answers}\t${c.tokens}\t${c.cost}\n") }
+    out
+}
+
+fn number(s: str) -> u64 { (try std.num.parse_u64(s)).ok() ?? 0 }
+
+pub fn Spend.parse(s: str) -> Option<Spend> {
+    let out = Spend {}
+    let first = true
+    for line in s.lines() {
+        if first {
+            if line != TABLE_MARK { return .None }
+            first = false
+            continue
+        }
+        let w = line.split("\t")
+        if w[0] == "n" && w.len() == 2 { out.names.push(w[1].clone()) }
+        if w[0] == "c" && w.len() == 8 {
+            let c = Cell {
+                who: if w[1] == "codex" { .Codex } else { .Claude }, day: number(w[2]).to_i64(), model: number(w[3]), place: number(w[4])
+                answers: number(w[5]), tokens: number(w[6]), cost: (try std.num.parse_f64(w[7])).ok() ?? 0.0
+            }
+            if c.model < out.names.len() && c.place < out.names.len() { out.cells.push(c) }
+        }
+    }
+    if first { .None } else { .Some(out) }
+}
+
+/// A part of the whole: one model, or one folder.
+pub struct Share { pub name: str, pub cost: f64 = 0.0, pub tokens: u64 = 0 }
+
+/// From `from` to `to`, both included, for one tool.
+pub fn Spend.total(s: Spend, who: Who, from: i64, to: i64) -> Share {
+    let out = Share { name: "" }
+    for c in s.cells {
+        if c.who != who || c.day < from || c.day > to { continue }
+        out.cost += c.cost
+        out.tokens += c.tokens
+    }
+    out
+}
+
+/// Day by day from `from`, `n` of them.
+pub fn Spend.days(s: Spend, who: Who, from: i64, n: u64) -> Vec<Share> {
+    let out: Vec<Share> = []
+    for _ in 0..n { out.push(Share { name: "" }) }
+    for c in s.cells {
+        if c.who != who || c.day < from || c.day >= from + n.to_i64() { continue }
+        let at = (c.day - from).to_u64()
+        out[at].cost += c.cost
+        out[at].tokens += c.tokens
+    }
+    out
+}
+
+/// One column of a chart, with its first day.
+pub struct Bar { pub from: i64, pub name: str, pub sum: Share }
+
+/// The last `days` until `today`, one by one, or by month for more than 90.
+pub fn Spend.bars(s: Spend, who: Who, today: i64, days: i64, fr: bool) -> Vec<Bar> {
+    let from = today - days + 1
+    let out: Vec<Bar> = []
+    if days <= 90 {
+        let each = s.days(who, from, days.to_u64())
+        for i in 0..each.len() { out.push(Bar { from: from + i.to_i64(), name: day_name(from + i.to_i64(), fr), sum: each[i].clone() }) }
+        return out
+    }
+    let now = std.time.civil_from_days(today)
+    let first = std.time.add_days(now, 1 - now.day.to_i64())
+    for i in 0..13i64 {
+        let start = std.time.add_months(first, i - 12)
+        let a = std.time.days_from_civil(start)
+        let b = std.time.days_from_civil(std.time.add_months(start, 1)) - 1
+        // The first one starts with the year that is told.
+        out.push(Bar { from: a, name: month_name(start, fr), sum: s.total(who, std.num.max<i64>(a, from), std.num.min<i64>(b, today)) })
+    }
+    out
+}
+
+/// The parts, the largest first.
+pub fn Spend.shares(s: Spend, who: Who, from: i64, to: i64, places: bool) -> Vec<Share> {
+    let out: Vec<Share> = []
+    for c in s.cells {
+        if c.who != who || c.day < from || c.day > to { continue }
+        let raw = s.names[if places { c.place } else { c.model }]
+        let name = if places { raw.clone() } else { model_name(raw) }
+        let at = out.len()
+        for i in 0..out.len() { if out[i].name == name { at = i; break } }
+        if at == out.len() { out.push(Share { name }) }
+        out[at].cost += c.cost
+        out[at].tokens += c.tokens
+    }
+    out.sort_by { a, b => if a.cost > b.cost || (a.cost == b.cost && a.tokens > b.tokens) { .Less } else if a.cost == b.cost && a.tokens == b.tokens { .Equal } else { .Greater } }
+    out
+}
+
+/// "12,40 $", or whole dollars from a hundred on.
+pub fn money(n: f64, fr: bool) -> str {
+    let cents = std.f64.floor(n * 100.0 + 0.5).to_u64()
+    let whole = if n >= 100.0 { std.f64.floor(n + 0.5).to_u64() } else { cents / 100 }
+    let out = grouped(whole, fr)
+    if n < 100.0 {
+        let c = cents % 100
+        out.push(if fr { "," } else { "." })
+        if c < 10 { out.push("0") }
+        out.push(std.text.show(c))
+    }
+    if fr { "$out\u{a0}$$" } else { "$$$out" }
+}
+
+fn grouped(n: u64, fr: bool) -> str {
+    let s = std.text.show(n)
+    let out: str = ""
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 { out.push(if fr { "\u{202f}" } else { "," }) }
+        out.push(s[i..i + 1])
+    }
+    out
+}
+
+/// "11,0 Md", "254 M", "13 k".
+pub fn many(n: u64, fr: bool) -> str {
+    let sizes: [u64; 3] = [1000000000, 1000000, 1000]
+    let words: [str; 3] = [if fr { "\u{a0}Md" } else { "B" }, if fr { "\u{a0}M" } else { "M" }, if fr { "\u{a0}k" } else { "K" }]
+    for i in 0..3u64 {
+        if n < sizes[i] { continue }
+        let tenths = n / (sizes[i] / 10)
+        if tenths >= 1000 { return "${tenths / 10}${words[i]}" }
+        let dot = if fr { "," } else { "." }
+        return "${tenths / 10}$dot${tenths % 10}${words[i]}"
+    }
+    std.text.show(n)
+}
