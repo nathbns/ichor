@@ -287,9 +287,16 @@ fn write_cache(all: Vec<Journal>) needs { std.sys.Env, std.sys.Fs } {
 /// Everything the journals say, reading only what is new.
 pub fn read_journals(now: i64) -> Vec<Journal> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     let all: Vec<Journal> = []
-    find_journals("${folder("CLAUDE_CONFIG_DIR", ".claude")}/projects", .Claude, mut all)
-    find_journals("${folder("CODEX_HOME", ".codex")}/sessions", .Codex, mut all)
-    find_journals("${folder("CODEX_HOME", ".codex")}/archived_sessions", .Codex, mut all)
+    let been: Vec<str> = []
+    for (who, name) in [(Who.Claude, "projects"), (Who.Codex, "sessions"), (Who.Codex, "archived_sessions")] {
+        for at in journal_folders(who) {
+            // Two accounts can share their journals, through a link.
+            let real = std.sys.Fs.resolve("$at/$name") catch { std.sys.IoError { .. } => continue }
+            if been.contains(real) { continue }
+            been.push(real.clone())
+            find_journals(real, who, mut all)
+        }
+    }
     let known: Map<str, Journal> = Map.new()
     let kept = (try std.sys.Fs.read("${cache_folder()}/journals")).ok() ?? []
     for j in (try journals_from_bytes(kept)).ok() ?? [] { known.insert(j.path.clone(), j.clone()) }

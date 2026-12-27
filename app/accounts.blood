@@ -1,0 +1,214 @@
+/// Claude Code and Codex keep an account in a folder: the first in ~/.claude, the others in ~/.claude-work or
+/// ~/.claude-2, found again by their names.
+namespace ichor
+
+const SHARED: [Who; 2] = [.Claude, .Codex]
+
+pub struct Account {
+    pub who: Who
+    pub id: str
+    pub mail: str = ""
+    /// The same for two folders signed in to one account, "" when signed out.
+    pub same: str = ""
+}
+
+pub fn Who.has_accounts(w: Who) -> bool { w == .Claude || w == .Codex }
+
+pub fn label_of(who: Who, id: str) -> str {
+    let mark = "${who.key()}-"
+    if !who.has_accounts() || !id.starts_with(mark) { return "" }
+    "${id[mark.len()..id.len()]}"
+}
+
+pub fn account_name(who: Who, id: str) -> str {
+    let label = label_of(who, id)
+    if label.is_empty() { who.name().clone() } else { "${who.name()} $label" }
+}
+
+fn is_plain(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 45 || c == 95) { return false }
+    }
+    !s.is_empty()
+}
+
+pub fn slug(name: str) -> str {
+    let s = std.text.lower(name)
+    for (from, to) in [("é", "e"), ("è", "e"), ("ê", "e"), ("ë", "e"), ("É", "e"), ("È", "e"), ("à", "a"), ("â", "a"), ("À", "a"), ("ç", "c"), ("î", "i"), ("ï", "i"), ("ô", "o"), ("ö", "o"), ("ù", "u"), ("û", "u"), ("ü", "u")] { s = s.replace(from, to) }
+    let out: str = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if out.len() >= 20 { break }
+        if c >= 97 && c <= 122 || c >= 48 && c <= 57 { out.push_byte(c) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { "${out[0..out.len() - 1]}" } else { out }
+}
+
+fn home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("HOME") ?? "" }
+
+fn account_variable(who: Who) -> str { if who == .Codex { "CODEX_HOME" } else { "CLAUDE_CONFIG_DIR" } }
+
+pub fn account_folder(who: Who, id: str) -> str needs { std.sys.Env } {
+    if !label_of(who, id).is_empty() { return "${home()}/.$id" }
+    let first = "${home()}/.${who.key()}"
+    let at = folder(account_variable(who), ".${who.key()}")
+    // In the terminal of another account, the variable names that one.
+    if at.starts_with("$first-") && is_plain("${at[first.len() + 1..at.len()]}") { first } else { at }
+}
+
+/// "" for the folder a tool takes by itself.
+fn own_folder(who: Who, id: str) -> str needs { std.sys.Env } {
+    let at = account_folder(who, id)
+    if !who.has_accounts() || at == "${home()}/.${who.key()}" { "" } else { at }
+}
+
+/// What Claude Code calls its session in the Keychain: every folder but the first adds a mark of its own.
+pub fn claude_safe(at: str, home: str) -> str {
+    let out = "Claude Code-credentials"
+    if at == "$home/.claude" { return out }
+    let digits = "0123456789abcdef"
+    let hash = std.crypto.sha256(std.bytes.of_str(at))
+    out.push("-")
+    for i in 0..4u64 {
+        for half in [(hash[i] >> 4).to_u64(), (hash[i] & 15).to_u64()] { out.push(digits[half..half + 1]) }
+    }
+    out
+}
+
+pub fn claude_account(id: str, s: str) -> Account {
+    let v = parse(s)
+    let one = text(v, "oauthAccount.accountUuid")
+    Account { who: .Claude, id: id.clone(), mail: text(v, "oauthAccount.emailAddress"), same: if one.is_empty() { "" } else { "$one ${text(v, "oauthAccount.organizationUuid")}" } }
+}
+
+pub fn codex_account(id: str, s: str) -> Account {
+    let v = parse(s)
+    let parts = text(v, "tokens.id_token").split(".")
+    let mail = if parts.len() == 3 { text(parse(plain(parts[1])), "email") } else { "" }
+    let one = text(v, "tokens.account_id")
+    // A team is one account for everyone in it.
+    Account { who: .Codex, id: id.clone(), mail, same: if one.is_empty() { "" } else { "$one $mail" } }
+}
+
+pub fn account_at(who: Who, id: str) -> Account needs { std.sys.Env, std.sys.Fs } {
+    let at = account_folder(who, id)
+    if !who.has_accounts() { return Account { who, id: id.clone() } }
+    if who == .Codex { return codex_account(id, file("$at/auth.json")) }
+    // The first one keeps this beside its folder, the others inside of it.
+    claude_account(id, file(if at == "${home()}/.claude" { "$at.json" } else { "$at/.claude.json" }))
+}
+
+pub fn accounts() -> Vec<Account> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Account> = []
+    let all = (try std.sys.Fs.list(home())).ok() ?? []
+    all.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    for who in SHARED {
+        let ids: Vec<str> = [who.key().clone()]
+        for e in all {
+            if !e.name.starts_with(".") { continue }
+            let id = "${e.name[1..e.name.len()]}"
+            if is_plain(label_of(who, id)) { ids.push(id) }
+        }
+        let seen: Vec<str> = []
+        for id in ids {
+            let a = account_at(who, id)
+            if a.same.is_empty() || seen.contains(a.same) { continue }
+            seen.push(a.same.clone())
+            out.push(move a)
+        }
+    }
+    out
+}
+
+fn journal_folders(who: Who) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = [account_folder(who, who.key())]
+    let set = folder(account_variable(who), ".${who.key()}")
+    if !out.contains(set) { out.push(set) }
+    for e in (try std.sys.Fs.list(home())).ok() ?? [] {
+        let at = "${home()}/${e.name}"
+        if e.name.starts_with(".${who.key()}-") && !out.contains(at) { out.push(at) }
+    }
+    out
+}
+
+pub fn State.place(mut s: State, seat: Seat) {
+    let at = s.seats.len()
+    if seat.who != .Added { for i in 0..s.seats.len() { if s.seats[i].who == seat.who { at = i + 1 } } }
+    if s.shown >= at { s.shown += 1 }
+    let rest: Vec<Seat> = []
+    for i in at..s.seats.len() { rest.push(s.seats[i].clone()) }
+    s.seats.truncate(at)
+    s.seats.push(seat.clone())
+    for one in rest { s.seats.push(one.clone()) }
+}
+
+pub fn State.meet(mut s: State, all: Vec<Account>) {
+    for i in 0..s.seats.len() { s.seats[i].mail = "" }
+    for a in all {
+        if s.seat(a.id) is .None { s.place(Seat { who: a.who, id: a.id.clone(), name: account_name(a.who, a.id) }) }
+        if s.seat(a.id) is .Some(i) { s.seats[i].mail = a.mail.clone() }
+    }
+}
+
+/// Finds the accounts of this Mac. One you turned on or off keeps its place while it is signed out.
+fn look_for_accounts(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    s.meet(accounts())
+    let picks = s.prefs.tools.clone()
+    for who in SHARED {
+        for t in picks {
+            if label_of(who, t.id).is_empty() || s.seat(t.id) is .Some(_) { continue }
+            if (try std.sys.Fs.exists("${home()}/.${t.id}")).ok() ?? false { s.place(Seat { who, id: t.id.clone(), name: account_name(who, t.id) }) }
+        }
+    }
+}
+
+pub fn State.has_several(s: State, who: Who) -> bool {
+    let n: u64 = 0
+    for seat in s.seats { if seat.who == who && seat.followed() { n += 1 } }
+    who.has_accounts() && n > 1
+}
+
+pub fn State.next_to(s: State, i: u64, up: bool) -> Option<u64> {
+    let at = i
+    while if up { at > 0 } else { at + 1 < s.seats.len() } {
+        at = if up { at - 1 } else { at + 1 }
+        if s.seats[at].is_known() { return .Some(at) }
+    }
+    .None
+}
+
+pub fn State.has_first(s: State, who: Who) -> bool {
+    if s.seat(who.key()) is .Some(i) { who.has_accounts() && (s.seats[i].here || !s.seats[i].mail.is_empty()) } else { false }
+}
+
+pub fn State.known(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.seats.len() { if s.seats[i].is_known() { out.push(i) } }
+    out
+}
+
+pub fn Seat.is_known(seat: Seat) -> bool {
+    if seat.who == .Added || !seat.mail.is_empty() { return true }
+    match seat.follow { .On => true, .Off => true, .Auto => seat.followed() }
+}
+
+const OURS: str = "# Written by Ichor"
+
+pub fn account_command(who: Who, id: str) -> str {
+    let (tool, _, _) = who.command()
+    "#!/bin/sh\n$OURS: ${who.home()} with the account \"${label_of(who, id)}\".\n${account_variable(who)}=\"$$HOME/.$id\" exec $tool \"$$@\"\n"
+}
+
+fn write_commands(s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let bin = "${home()}/.local/bin"
+    for seat in s.seats {
+        if label_of(seat.who, seat.id).is_empty() { continue }
+        let at = "$bin/${seat.id}"
+        if (try std.sys.Fs.exists(at)).ok() ?? true { continue }
+        try {
+            std.sys.Fs.make_dir_all(bin)?
+            write_as(at, account_command(seat.who, seat.id), 493)?
+        } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("ichor: could not write $at") }
+    }
+}

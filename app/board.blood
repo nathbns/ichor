@@ -11,7 +11,6 @@ const NEWER_H: f32 = 40.0
 const BIG_H: f32 = 64.0
 const BARS_H: f32 = 64.0
 const CHART_H: f32 = 106.0
-const EMPTY_H: f32 = 150.0
 
 fn columns(n: u64) -> u64 { if n == 2 || n == 4 { 2 } else { 3 } }
 
@@ -34,9 +33,15 @@ pub fn State.today(s: State) -> i64 { (s.now + s.zone) / DAY }
 /// A tool that only tells of money shows its first number large.
 fn has_big(seat: Seat) -> bool { seat.reading.limits.is_empty() && !seat.reading.notes.is_empty() }
 
+/// Its title, the accounts to choose from, and the way to the others.
+fn empty_height(s: State) -> f32 {
+    let known = s.known().len()
+    76.0 + (if known == 0 { SHARED.len() } else { known } + 1).to_f32() * ROW_H
+}
+
 fn board_height(s: State) -> f32 {
     let news: f32 = if s.newer.says(s.fr).is_empty() { 0.0 } else { NEWER_H }
-    let .Some(f) = s.front() else { return EMPTY_H + FOOT_H + news }
+    let .Some(f) = s.front() else { return std.num.min<f32>(empty_height(s) + FOOT_H + news, LONG_H) }
     let seat = s.seats[f]
     let h = tiles_height(s.board().len()) + HEAD_H + 8.0 + FOOT_H + news
     if !seat.says(s.now, s.fr).is_empty() { h += NOTICE_H }
@@ -64,7 +69,10 @@ fn tile(mut v: ui.View<Msg>, i: u64, wide: f32, front: bool, s: State, look: Loo
                 coin(mut v, look)
             } else { small_vial(mut v, if known { left } else { 0.0 }, look) }
             v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
-                v.text("name", fit(mut v, seat.name, 11.0, TEXT, wide - 41.0), ink(mut v, 11.0, TEXT, if front { look.ink } else { look.soft }))
+                // What tells an account from the others is the end of its name.
+                let label = label_of(seat.who, seat.id)
+                let whole_name = label.is_empty() || v.measure_text(seat.name, ui.Font.sized(11.0, TEXT)) <= wide - 41.0
+                v.text("name", fit(mut v, if whole_name { seat.name } else { label }, 11.0, TEXT, wide - 41.0), ink(mut v, 11.0, TEXT, if front { look.ink } else { look.soft }))
                 v.row("under", ui.Box { h: .Hug, gap: 5.0, align: .Center }) { mut v =>
                     v.text("left", fit(mut v, number, 14.0, STRONG, wide - 50.0), ink(mut v, 14.0, STRONG, look.ink))
                     if !seat.incident.is_empty() { dot(mut v, "down", 6.0, look.alarm) }
@@ -174,13 +182,14 @@ fn Limit.told(l: Limit, now: i64, zone: i64, fr: bool) -> (str, str, bool) {
     (title, l.comes_back(now, zone, fr), false)
 }
 
-fn notice(mut v: ui.View<Msg>, key: str, said: str, form: Option<u64>, s: State, look: Look) {
+fn notice(mut v: ui.View<Msg>, key: str, said: str, act: Option<(str, str, Msg)>, look: Look) {
     v.row(key, ui.Box { h: .Fixed(NOTICE_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
         dot(mut v, "dot", 7.0, look.alarm)
-        line(mut v, "said", said, 12.0, TEXT, IN - (if form is .None { 30.0 } else { 110.0 }), look.ink)
-        if form is .Some(i) {
+        let taken: f32 = if act is .Some((word, _, _)) { v.measure_text(word, ui.Font.sized(12.0, MEDIUM)) + 41.0 } else { 15.0 }
+        line(mut v, "said", said, 12.0, TEXT, IN - taken, look.ink)
+        if act is .Some((word, label, msg)) {
             v.space()
-            key_button(mut v, "change", pick(s.fr, "Changer", "Change"), pick(s.fr, "Changer la clé", "Change the key"), look, .Go(.Form(i)))
+            key_button(mut v, "act", word, label, look, msg.clone())
         }
     }
 }
@@ -196,7 +205,7 @@ fn month(mut v: ui.View<Msg>, who: Who, s: State, look: Look) {
         let here = chart_here(mut v, 30)
         let (name, value) = if here is .Some(i) {
             (day_name(from + i.to_i64(), s.fr), "${money(days[i].cost, s.fr)} · ${many(days[i].tokens, s.fr)}")
-        } else { (pick(s.fr, "30 jours, au prix de l’API", "30 days, at API prices"), money(s.spend.total(who, from, s.today()).cost, s.fr)) }
+        } else { (if s.has_several(who) { pick(s.fr, "30 jours, tous les comptes", "30 days, all accounts") } else { pick(s.fr, "30 jours, au prix de l’API", "30 days, at API prices") }, money(s.spend.total(who, from, s.today()).cost, s.fr)) }
         v.row("top", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
             v.text("name", name, ink(mut v, 12.0, TEXT, look.soft))
             v.space()
@@ -223,7 +232,7 @@ fn board_foot(mut v: ui.View<Msg>, s: State, look: Look) {
         if s.front() is .Some(f) {
             if !s.page_of(f).is_empty() { key_button(mut v, "web", "Web", pick(s.fr, "Voir sur le web", "See on the web"), look, .Visit(s.page_of(f))) }
         }
-        key_button(mut v, "refresh", pick(s.fr, "Relire", "Refresh"), pick(s.fr, "Actualiser", "Refresh"), look, .Refresh)
+        if s.front() is .Some(_) { key_button(mut v, "refresh", pick(s.fr, "Relire", "Refresh"), pick(s.fr, "Actualiser", "Refresh"), look, .Refresh) }
         key_button(mut v, "settings", pick(s.fr, "Réglages", "Settings"), pick(s.fr, "Réglages", "Settings"), look, .Go(.Settings))
     }
 }
@@ -244,8 +253,8 @@ fn seat_board(mut v: ui.View<Msg>, f: u64, s: State, look: Look) {
         v.text("plan", fit(mut v, seat.reading.plan, 12.5, MEDIUM, 150.0), ink(mut v, 12.5, MEDIUM, look.soft))
     }
     let says = seat.says(s.now, s.fr)
-    if !says.is_empty() { notice(mut v, "says", says, if seat.who == .Added && seat.trouble == .SignedOut { s.offer(seat.id) } else { .None }, s, look) }
-    if !seat.incident.is_empty() { notice(mut v, "incident", seat.incident, .None, s, look) }
+    if !says.is_empty() { notice(mut v, "says", says, s.mend(f), look) }
+    if !seat.incident.is_empty() { notice(mut v, "incident", seat.incident, .None, look) }
     let on: Option<u64> = .None
     if n > 0 {
         let across = vials_across(n)
@@ -284,12 +293,15 @@ fn board_page(mut v: ui.View<Msg>, s: State, look: Look) {
     if s.board().len() > 1 { tiles(mut v, s, look) }
     v.scroll("body", ui.Box { h: .Fill }) { mut v =>
         if front is .Some(f) { v.col_at("tool", f, ui.Box { h: .Hug }) { mut v => seat_board(mut v, f, s, look) } } else {
-            v.col("none", ui.Box { h: .Fixed(EMPTY_H - 1.0), gap: 6.0, justify: .Center, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
-                v.text("title", pick(s.fr, "Rien à suivre pour l’instant", "Nothing to follow yet"), ink(mut v, 15.0, STRONG, look.ink))
-                v.text("how", pick(s.fr, "Connecte-toi dans Claude Code, Codex ou Copilot,", "Sign in to Claude Code, Codex or Copilot,"), ink(mut v, 12.0, TEXT, look.soft))
-                v.text("how2", pick(s.fr, "ou ajoute un outil avec sa clé.", "or add a tool with its key."), ink(mut v, 12.0, TEXT, look.soft))
-                v.spacer("gap", .Fill, .Fixed(4.0))
-                key_button(mut v, "add", pick(s.fr, "Ajouter un outil", "Add a tool"), pick(s.fr, "Ajouter un outil", "Add a tool"), look, .Go(.Add))
+            let known = s.known()
+            v.col("none", ui.Box { h: .Fixed(empty_height(s) - 1.0) }) { mut v =>
+                v.col("words", ui.Box { h: .Fixed(70.0), gap: 3.0, justify: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+                    v.text("title", pick(s.fr, "Quel compte suivre\u{a0}?", "Which account to follow?"), ink(mut v, 17.0, STRONG, look.ink))
+                    if known.is_empty() { v.text("how", pick(s.fr, "Ichor n’en a pas trouvé sur ce Mac.", "Ichor found none on this Mac."), ink(mut v, 12.5, TEXT, look.soft)) }
+                }
+                for i in known { way_to(mut v, s.seats[i].id, s.seats[i].name, "", look, .Follow(i)) }
+                if known.is_empty() { for who in SHARED { way_to(mut v, who.key(), who.name(), "", look, .Go(.Join(who))) } }
+                way_to(mut v, "more", pick(s.fr, "Un autre outil", "Another tool"), "", look, .Go(.Add))
             }
         }
     }

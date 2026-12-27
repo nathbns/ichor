@@ -3,13 +3,37 @@
 #import <CoreText/CoreText.h>
 
 static const CGFloat WIDE = 17, TALL = 22;
-// Where the glass starts, where its shoulders and its neck are, and the middle of the letters.
-static const CGFloat LOW = 1.5, SHOULDER = 13, NECK = 16.5, MIDDLE = 7.5;
+// Where the glass starts, where its shoulders, its neck and its cork are, and the middle of the letters.
+static const CGFloat LOW = 3.5, SHOULDER = 13.75, NECK = 16.5, CORK = 17.5, MIDDLE = 9.25;
 
 uint32_t ichor_liquids[3][2][3];
 
 static NSColor *colour(uint32_t rgb) {
     return [NSColor colorWithSRGBRed:(rgb >> 16 & 255) / 255.0 green:(rgb >> 8 & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+}
+
+static double light_of(uint32_t rgb) {
+    double all = 0, weight[3] = {0.2126, 0.7152, 0.0722};
+    for (int i = 0; i < 3; i++) {
+        double c = (rgb >> (16 - 8 * i) & 255) / 255.0;
+        all += weight[i] * (c <= 0.04 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
+    }
+    return all;
+}
+
+// The same liquid, deep enough to read white letters on it, or pale enough for black ones.
+static uint32_t behind_letters(uint32_t rgb, bool dark) {
+    for (int step = 0; step < 40; step++) {
+        double l = light_of(rgb);
+        if (dark ? l <= 0.19 : l >= 0.23) break;
+        uint32_t next = 0;
+        for (int i = 16; i >= 0; i -= 8) {
+            double c = rgb >> i & 255;
+            next |= (uint32_t)(dark ? c * 0.96 : c + (255 - c) * 0.05) << i;
+        }
+        rgb = next;
+    }
+    return rgb;
 }
 
 static bool on_dark(NSAppearance *a) {
@@ -18,84 +42,72 @@ static bool on_dark(NSAppearance *a) {
 }
 
 static NSBezierPath *glass_path(void) {
-    const CGFloat left = 0.5, right = WIDE - 0.5, mid = WIDE / 2, neck = 3, round = 3;
+    const CGFloat left = 0.5, right = WIDE - 0.5, mid = WIDE / 2, neck = 2.9, round = 2.8;
     NSBezierPath *p = [NSBezierPath bezierPath];
     [p moveToPoint:NSMakePoint(mid - neck, NECK)];
-    [p curveToPoint:NSMakePoint(left, SHOULDER) controlPoint1:NSMakePoint(mid - neck, SHOULDER + 1) controlPoint2:NSMakePoint(left, SHOULDER + 2.6)];
+    [p curveToPoint:NSMakePoint(left, SHOULDER) controlPoint1:NSMakePoint(mid - neck, SHOULDER + 0.8) controlPoint2:NSMakePoint(left, SHOULDER + 2.05)];
     [p appendBezierPathWithArcFromPoint:NSMakePoint(left, LOW) toPoint:NSMakePoint(mid, LOW) radius:round];
     [p appendBezierPathWithArcFromPoint:NSMakePoint(right, LOW) toPoint:NSMakePoint(right, SHOULDER) radius:round];
     [p lineToPoint:NSMakePoint(right, SHOULDER)];
-    [p curveToPoint:NSMakePoint(mid + neck, NECK) controlPoint1:NSMakePoint(right, SHOULDER + 2.6) controlPoint2:NSMakePoint(mid + neck, SHOULDER + 1)];
+    [p curveToPoint:NSMakePoint(mid + neck, NECK) controlPoint1:NSMakePoint(right, SHOULDER + 2.05) controlPoint2:NSMakePoint(mid + neck, SHOULDER + 0.8)];
     [p closePath];
-    p.lineWidth = 1.1;
+    p.lineWidth = 1;
     p.lineJoinStyle = NSLineJoinStyleRound;
     return p;
 }
 
-// Fills the glass up to a bright surface, which leans.
-static void pour(NSBezierPath *glass, CGFloat surface, float swing, const uint32_t liquid[3]) {
+// Fills the glass up to its surface, which leans, and shines when no letters are on it.
+static void pour(NSBezierPath *glass, CGFloat surface, float swing, const uint32_t liquid[3], bool written, bool dark) {
+    NSColor *top = colour(written ? behind_letters(liquid[0], dark) : liquid[0]);
+    NSColor *deep = colour(written ? behind_letters(liquid[1], dark) : liquid[1]);
     [NSGraphicsContext saveGraphicsState];
     [glass addClip];
     NSAffineTransform *t = [NSAffineTransform transform];
     [t translateXBy:WIDE / 2 yBy:surface];
     [t rotateByDegrees:16 * swing];
     [t concat];
-    CGFloat deep = surface - LOW;
-    [colour(liquid[1]) set];
+    [deep set];
     NSRectFill(NSMakeRect(-40, -40, 80, 40));
-    if (deep > 0) [[[NSGradient alloc] initWithStartingColor:colour(liquid[1]) endingColor:colour(liquid[0])] drawInRect:NSMakeRect(-20, -deep, 40, deep) angle:90];
-    [colour(liquid[2]) set];
-    NSRectFill(NSMakeRect(-20, -1, 40, 1));
+    [[[NSGradient alloc] initWithStartingColor:deep endingColor:top] drawInRect:NSMakeRect(-20, LOW - surface, 40, surface - LOW) angle:90];
+    if (!written) {
+        [colour(liquid[2]) set];
+        NSRectFill(NSMakeRect(-20, -1, 40, 1));
+    }
     [NSGraphicsContext restoreGraphicsState];
 }
 
-// OpenMono, from the folder of the fonts of the app. Outside of an app, the one of macOS.
-static NSFont *font_of(NSString *style, CGFloat size) {
-    NSString *path = [NSBundle.mainBundle.resourcePath stringByAppendingFormat:@"/fonts/OpenMono-%@.ttf", style];
-    NSArray *found = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)[NSURL fileURLWithPath:path]));
-    if (found.count == 0) return [NSFont monospacedDigitSystemFontOfSize:size - 2 weight:NSFontWeightBold];
-    return CFBridgingRelease(CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)found[0], size, NULL));
-}
-
-// Two letters are as wide as the glass lets them be, three are narrower.
-static NSFont *letters_for(NSString *text) {
+static void write_in(NSString *text, bool dark) {
     static NSFont *two, *three;
     if (!two) {
-        two = font_of(@"SemiCondensedExtraBold", 11.6);
-        three = font_of(@"UltraCondensedBold", 10.15);
+        two = [NSFont systemFontOfSize:11.5 weight:NSFontWeightBold width:NSFontWidthCondensed];
+        three = [NSFont systemFontOfSize:10.5 weight:NSFontWeightBold width:NSFontWidthCompressed];
     }
-    return text.length > 2 ? three : two;
-}
-
-static void write_in(NSString *text, NSColor *ink) {
-    NSFont *f = letters_for(text);
-    // The dot in the zero would fill it at this size: the letter O is the same without it.
-    NSString *plain = [text stringByReplacingOccurrencesOfString:@"0" withString:@"O"];
-    NSAttributedString *s = [[NSAttributedString alloc] initWithString:plain attributes:@{NSFontAttributeName: f, NSForegroundColorAttributeName: ink}];
+    NSFont *f = text.length > 2 ? three : two;
+    NSAttributedString *s = [[NSAttributedString alloc] initWithString:text attributes:@{NSFontAttributeName: f, NSForegroundColorAttributeName: [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 1 : 0.92]}];
     CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s);
+    // Centred on the ink, not on the air around it.
+    CGFloat mid = CGRectGetMidX(CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds));
     CGContextRef g = NSGraphicsContext.currentContext.CGContext;
-    // On a whole pixel, and higher for the tail of a "j".
-    CGFloat stand = round((MIDDLE - f.capHeight / 2) * 2) / 2 + ([text containsString:@"j"] ? 1 : 0);
-    CGContextSetTextPosition(g, (WIDE - CTLineGetTypographicBounds(line, NULL, NULL, NULL)) / 2, stand);
+    CGContextSetTextPosition(g, round((WIDE / 2 - mid) * 4) / 4, round((MIDDLE - f.capHeight / 2) * 2) / 2);
     CTLineDraw(line, g);
     CFRelease(line);
 }
 
 NSImage *ichor_vial_image(float level, float height, float swing, NSString *text) {
     int kind = level >= 0.25f || level < 0 ? 0 : level >= 0.10f ? 1 : 2;
-    // An edge on a whole pixel is sharp.
-    CGFloat surface = round((LOW + (SHOULDER + 1.5 - LOW) * height) * 2) / 2;
+    // An edge on a whole pixel is sharp. The last drop stays in sight.
+    CGFloat surface = fmax(round((LOW + 0.5 + (NECK - 1.5 - LOW) * height) * 2) / 2, LOW + 1.5);
     NSImage *image = [NSImage imageWithSize:NSMakeSize(WIDE, TALL) flipped:NO drawingHandler:^BOOL(NSRect r) {
         (void)r;
         bool dark = on_dark(NSAppearance.currentDrawingAppearance);
         NSColor *ink = [NSColor colorWithWhite:dark ? 1 : 0 alpha:level < 0 ? 0.5 : dark ? 0.95 : 0.88];
         NSBezierPath *glass = glass_path();
-        if (height > 0) pour(glass, surface, swing, ichor_liquids[kind][dark]);
+        if (height > 0) pour(glass, surface, swing, ichor_liquids[kind][dark], text.length > 0, dark);
         // The glass turns orange, then red. What is written stays as it is, to be read on any liquid.
         [(kind == 0 ? ink : kind == 1 ? NSColor.systemOrangeColor : NSColor.systemRedColor) set];
         [glass stroke];
-        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(WIDE / 2 - 4.5, 17.9, 9, 2.7) xRadius:0.9 yRadius:0.9] fill];
-        write_in(text, ink);
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(WIDE / 2 - 4, CORK, 8, 2) xRadius:0.8 yRadius:0.8] fill];
+        if (text.length > 0) write_in(text, dark);
         return YES;
     }];
     // The menu bar can be dark on one screen and light on another.

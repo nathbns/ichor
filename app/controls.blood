@@ -52,7 +52,7 @@ fn back_button(mut v: ui.View<Msg>, s: State, look: Look) {
 
 /// `t` goes from 0, off, to 1, on.
 fn knob(mut v: ui.View<Msg>, on: bool, look: Look) {
-    let t = std.num.clamp<f32>(v.spring("on", if on { 1.0 } else { 0.0 }, ui.motion.SNAP), 0.0, 1.0)
+    let t = std.num.clamp<f32>(v.spring("on", if on { 1.0 } else { 0.0 }, motion.SNAP), 0.0, 1.0)
     v.stack("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), style: fill(mut v, look.track, 10.0) }) { mut v =>
         v.rect("full", ui.Box { w: .Fill, h: .Fill, style: fill(mut v, look.fill().with_alpha(t), 10.0) })
         v.row("in", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 2.0 + 14.0 * t } }) { mut v =>
@@ -83,7 +83,7 @@ const TILE_VIAL: f32 = 1.3
 
 fn glass_at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * TILE_VIAL, y * TILE_VIAL) }
 
-/// The vial of the menu bar, for the tiles: the same outline, a little larger.
+/// The vial of the tiles: slimmer than in the menu bar, as no number is in it.
 fn small_vial(mut v: ui.View<Msg>, left: f64, look: Look) {
     let l = look.liquid(left)
     let k = TILE_VIAL

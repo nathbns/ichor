@@ -17,7 +17,8 @@ Click a vial, and a curve shows how it went down and where your pace leads.
 - **A page for each limit** (click a vial): the curve since the last reset, and where your pace leads.
 - **What you spent** with Claude Code and Codex, at API prices, by day, month, model and folder.
 - **Outages** of Claude, OpenAI, GitHub Copilot and Cursor.
-- **Alerts** when little is left and when a limit resets. They can also run a program of yours (`hook`).
+- **Alerts** when little is left, when a limit resets, and when a week ends soon with much of it unused. They can also run a program of yours (`hook`).
+- **Several accounts** of Claude and Codex, side by side. Add one in two clicks: your browser opens, you sign in, and it is there.
 - **90 tools**: 5 found on their own (Claude, Codex, Copilot, OpenCode Go, Cursor) and 85 to add, most of them with their key.
 
 Green is fine, orange is under 25%, red is under 10%.
@@ -40,6 +41,19 @@ To build it yourself, you need [Blood](https://github.com/anomalyco/blood):
 blood run pack.main               # builds out/Ichor.app
 blood run pack.main -- install    # and copies it to /Applications, with the `ichor` command
 blood run pack.main -- zip        # and makes the archive that the site downloads
+```
+
+## Several accounts
+
+Ichor shows the accounts it finds on this Mac, and only those. To add one: Settings, Add, then Claude or Codex.
+Your browser opens to sign in, in a private window when another account of the same tool is here already, since the site would take that one.
+If Claude Code or Codex is missing, the Terminal offers to install it first.
+
+Each account after the first has a folder of its own, `~/.claude-work` or `~/.codex-work`, the way [Claude Code suggests](https://code.claude.com/docs/en/authentication).
+The ones you had made yourself under such names are found too. Each gets a command of the same name, in `~/.local/bin`:
+
+```sh
+claude-work    # Claude Code, with that account
 ```
 
 ## In the terminal

@@ -1,0 +1,166 @@
+namespace ichor
+
+test "the name of a folder is the name of an account" {
+    assert label_of(.Claude, "claude") == "" && label_of(.Claude, "claude-work") == "work" && label_of(.Codex, "claude-work") == ""
+    assert label_of(.Cursor, "cursor-work") == ""
+    assert account_name(.Claude, "claude") == "Claude" && account_name(.Codex, "codex-2") == "Codex 2"
+    assert slug("Équipe Pro !") == "equipe-pro" && slug("  ") == "" && slug("../../etc") == "etc" && slug("a\"; rm -rf $$HOME") == "a-rm-rf-home"
+    assert slug("un nom vraiment beaucoup trop long").len() <= 20
+    assert is_plain("home2") && !is_plain("") && !is_plain("work.bak") && !is_plain("a b") && !is_plain("a=b")
+}
+
+test "each folder of Claude Code has its own session in the Keychain" {
+    assert claude_safe("/Users/me/.claude", "/Users/me") == "Claude Code-credentials"
+    assert claude_safe("/Users/me/.claude-work", "/Users/me") == "Claude Code-credentials-1e91dd84"
+}
+
+test "who is signed in" {
+    let a = claude_account("claude-2", "{\"oauthAccount\":{\"accountUuid\":\"u\",\"organizationUuid\":\"o\",\"emailAddress\":\"me@work.com\"}}")
+    assert a.mail == "me@work.com" && a.same == "u o"
+    assert claude_account("claude", "{\"oauthAccount\":{\"accountUuid\":\"u\",\"organizationUuid\":\"p\"}}").same != a.same
+    assert claude_account("claude", "").same == "" && claude_account("claude", "{\"numStartups\":3}").same == ""
+    // {"email":"me@work.com"}
+    let b = codex_account("codex", "{\"tokens\":{\"account_id\":\"t\",\"id_token\":\"e30.eyJlbWFpbCI6Im1lQHdvcmsuY29tIn0.s\"}}")
+    assert b.mail == "me@work.com" && b.same == "t me@work.com" && codex_account("codex", "{}").same == ""
+}
+
+test "accounts sit together, and stay where they were put" {
+    let s = State.new(false)
+    let all: Vec<Account> = [Account { who: .Claude, id: "claude", mail: "a" }, Account { who: .Claude, id: "claude-work", mail: "b" }, Account { who: .Codex, id: "codex-2", mail: "c" }]
+    s.shown = 1
+    s.meet(all)
+    assert s.seats.len() == 7 && s.seats[0].id == "claude" && s.seats[1].id == "claude-work" && s.seats[2].id == "codex" && s.seats[3].id == "codex-2"
+    assert s.seats[1].name == "Claude work" && s.seats[1].mail == "b"
+    assert s.seats[s.shown].id == "codex"
+    s.meet(all)
+    assert s.seats.len() == 7
+    s.meet([])
+    assert s.seats[1].mail.is_empty() && !s.has_first(.Claude)
+    s.prefs = Prefs.parse("[tools]\ncodex = on\nclaude-work = off\nclaude-gone = on\n")
+    s.sit()
+    assert s.seats.len() == 7 && s.seats[0].id == "codex" && s.seats[1].id == "codex-2" && s.seats[2].id == "claude-work" && s.seats[3].id == "claude" && s.seats[2].follow == .Off
+}
+
+test "only what is on this Mac is shown" {
+    let s = State.new(false)
+    assert s.board().is_empty()
+    for seat in s.seats { assert !seat.is_known() }
+    let old = s.seat("opencode") ?? 0
+    s.seats[old].here = true
+    assert s.board().len() == 1
+    s.seats[old].trouble = .SignedOut
+    assert s.board().is_empty() && !s.seats[old].is_known()
+    s.seats[old].read_at = NOW
+    assert s.board().len() == 1 && s.seats[old].is_known()
+    s.seats[old].read_at = 0
+    s.seats[old].follow = .On
+    assert s.board().len() == 1
+    s.seats[0].here = true
+    s.seats[0].trouble = .SignedOut
+    assert s.board().len() == 2 && s.has_first(.Claude) && !s.has_first(.Codex) && !s.has_several(.Claude)
+}
+
+test "what the Terminal runs" {
+    let one = terminal_script(.Claude, "claude-work", "/Users/me/.claude-work", false)
+    assert one.contains("export CLAUDE_CONFIG_DIR='/Users/me/.claude-work'\n") && one.contains("/bin/sh \"$$here/sign-in.sh\" || stop")
+    let asks = one.find("read -r yes")?
+    assert asks < one.find("esac\n    curl -fsSL https://claude.ai/install.sh | bash")?
+    let first = terminal_script(.Codex, "codex", "", true)
+    assert first.contains("unset CODEX_HOME") && !first.contains("export")
+    let other = terminal_script(.Cursor, "cursor", "", false)
+    assert !other.contains("CLAUDE_CONFIG_DIR") && other.contains("cursor-agent login || stop\nend yes")
+}
+
+test "what signs in without a terminal" {
+    let one = sign_in_script(.Claude, "/Users/it's/.claude-work", "/usr/bin/open \"$$1\"", "me@work.com")
+    assert one.contains("export CLAUDE_CONFIG_DIR='/Users/it'\\''s/.claude-work'\n") && one.contains("BROWSER=\"$$0\" claude auth login --email me@work.com </dev/null")
+    assert !sign_in_script(.Claude, "", "true", "a@b.com; touch /tmp/no").contains("touch")
+    assert !sign_in_script(.Claude, "", "true", "--sso@b.com").contains("--email")
+    let codex = sign_in_script(.Codex, "", "true", "")
+    assert codex.contains("codex app-server <") && codex.contains("unset CODEX_HOME\n") && !codex.contains("BROWSER")
+}
+
+test "a second account opens in a private window" {
+    let s = State.new(true)
+    let chrome = Browser { id: "com.google.Chrome", name: "Chrome", at: "/Applications/Google Chrome.app" }
+    let safari = Browser { id: "com.apple.Safari", name: "Safari", at: "/Applications/Safari.app" }
+    assert s.door(.Claude, "") == .Terminal && s.door(.Cursor, "cursor") == .Terminal && s.door(.Copilot, "copilot") == .Editor
+    s.tools = [.Claude, .Codex]
+    s.meet([Account { who: .Claude, id: "claude", mail: "a@b.c" }])
+    assert s.door(.Claude, "") == .Plain && s.steps(.Claude, "").len() == 3
+    s.browsers = [safari.clone()]
+    assert s.door(.Claude, "claude") == .Plain && s.opener(.Plain) == "/usr/bin/open \"$$1\""
+    s.meet([Account { who: .Claude, id: "claude", mail: "a@b.c" }, Account { who: .Claude, id: "claude-work", mail: "d@e.f" }])
+    assert s.door(.Claude, "") == .Paste && s.door(.Claude, "claude-work") == .Paste && s.door(.Codex, "") == .Plain
+    assert s.opener(.Paste).contains("pbcopy; /usr/bin/open -a '/Applications/Safari.app'")
+    s.browsers = [safari, chrome]
+    assert s.door(.Claude, "") == .Private && s.opener(.Private) == "/usr/bin/open -na '/Applications/Google Chrome.app' --args --incognito \"$$1\""
+    let steps = s.steps(.Claude, "claude-work")
+    assert steps.len() == 3 && steps[0] == "Chrome s’ouvre en navigation privée" && steps[1] == "Connecte-toi avec d@e.f"
+}
+
+test "a button leads to the sign-in, and going back stops it" {
+    let s = State.new(false)
+    s.meet([Account { who: .Claude, id: "claude", mail: "a@b.c" }])
+    let .Some((word, _, to)) = s.mend(0) else { assert false; return }
+    assert word == "Sign in" && to == .Go(.Again(0))
+    s.seats[0].here = true
+    assert s.mend(0) is .None
+    s.seats[0].trouble = .SignedOut
+    s.seats[0].read_at = NOW
+    assert s.mend(0) is .Some((again, _, _)) && again == "Sign in again"
+    s.seats[0].trouble = .Offline
+    assert s.mend(0) is .None
+    s.join = .Some(Join { who: .Claude, id: "claude", until: NOW + 60 })
+    assert s.join_page() == .Again(0)
+    s.join = .Some(Join { who: .Claude, id: "claude-2", until: NOW + 60 })
+    assert s.join_page() == .Join(.Claude) && s.joins()
+    let cmds = ui.Cmds<Msg>.new()
+    s.offers = [offer("one", "One", "", [])]
+    on(mut s, .Name("work"), mut cmds)
+    on(mut s, .Go(.Form(0)), mut cmds)
+    assert s.called == "work" && s.typed.is_empty()
+    s.page = s.join_page()
+    on(mut s, .Back, mut cmds)
+    assert s.join is .None && s.todo.leave && s.join_page() == .Board
+}
+
+test "a command for each account but the first" {
+    let one = account_command(.Claude, "claude-work")
+    assert one.starts_with("#!/bin/sh\n$OURS") && one.ends_with("CLAUDE_CONFIG_DIR=\"$$HOME/.claude-work\" exec claude \"$$@\"\n")
+    assert account_command(.Codex, "codex-2").contains("CODEX_HOME=\"$$HOME/.codex-2\" exec codex ")
+}
+
+test "moving goes past what is not shown" {
+    let s = State.new(false)
+    s.seats[0].here = true
+    s.seats[4].here = true
+    assert s.next_to(0, false) is .Some(a) && a == 4 && s.next_to(4, true) is .Some(b) && b == 0
+    assert s.next_to(0, true) is .None && s.next_to(4, false) is .None
+}
+
+test "a week that ends with much of it left is told once" {
+    let s = Seat { who: .Claude, id: "claude-work", name: "Claude work", here: true, read_at: NOW }
+    s.reading.limits.push(Limit { span: .Week, used: 30.0, resets: NOW + 2 * DAY, long: WEEK })
+    assert s.spare(NOW, false) is .None
+    s.reading.limits[0].resets = NOW + 18 * HOUR
+    let .Some(n) = s.spare(NOW, false) else { assert false; return }
+    assert n.title == "Claude work: 70% left to use" && n.event == "spare" && s.spare(NOW, false) is .None
+    s.reading.limits[0].resets = NOW + 7 * DAY
+    assert s.spare(NOW, false) is .None
+    s.reading.limits[0].resets = NOW + 3 * HOUR
+    s.reading.limits[0].used = 60.0
+    assert s.spare(NOW, false) is .None
+    s.reading.limits[0].used = 10.0
+    s.trouble = .SignedOut
+    assert s.spare(NOW, false) is .None
+    s.trouble = .None
+    assert s.spare(NOW, true) is .Some(_)
+    assert s.news(NOW, 10, false) is .None
+}
+
+test "a token that was turned down is not taken for a new one" {
+    let seat = Seat { who: .Copilot, id: "copilot", name: "Copilot", follow: .On, key: Key { token: "old" } }
+    seat.hear(401, 0, "", NOW, 60)
+    assert seat.trouble == .SignedOut && seat.refused == "old" && seat.key.token.is_empty()
+}

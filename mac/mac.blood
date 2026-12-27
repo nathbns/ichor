@@ -27,7 +27,7 @@ pub extern service Sys {
     fn wait(ms: u64) = "ichor_wait"
     fn next_event() -> u32 = "ichor_next_event"
     /// The level of the vial of an icon, 0 to 1, below 0 when there is nothing to show, and what is written
-    /// in it. There are up to eight icons, and always the first.
+    /// in it, or "". There are up to eight icons, and always the first.
     fn icon(slot: u32, level: f32, text: [u8], tip: [u8]) = "ichor_icon"
     /// The colours of the liquid of the icons, as 0xrrggbb: its top, its bottom and its surface. `kind` is 0
     /// for the usual one, 1 when little is left, 2 when almost nothing is. `dark` is for a dark menu bar.
@@ -47,6 +47,8 @@ pub extern service Sys {
     /// The keys that open the panel from anywhere, no keys when `mods` is 0. 0 when they are taken.
     fn hot_key(code: u32, mods: u32) -> u32 = "ichor_hot_key"
     fn open_page(url: [u8]) -> u32 = "ichor_open_page"
+    /// What opens web pages, the one you chose first: "bundle, name, path" with tabs between them, one a line.
+    fn browsers(mut out: [u8]) -> i64 = "ichor_browsers"
     fn copy(text: [u8]) = "ichor_copy"
     /// A question to the web. `headers` has one a line. 0 for an address we do not ask.
     fn ask(method: [u8], url: [u8], headers: [u8], body: [u8]) -> u64 = "ichor_ask"

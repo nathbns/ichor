@@ -34,6 +34,9 @@ uninstall() {
     quit_app
     for at in "$(folder)" "$HOME/Applications"; do rm -rf "$at/Ichor.app"; done
     if [ -L "$bin/ichor" ]; then rm -f "$bin/ichor"; fi
+    for at in "$bin"/claude-* "$bin"/codex-*; do
+        if [ -f "$at" ] && [ ! -L "$at" ] && head -n 2 "$at" | grep -q '^# Written by Ichor'; then rm -f "$at"; fi
+    done
     rm -rf "$HOME/Library/Caches/Ichor"
     say "Ichor is gone. Your settings and your keys are still in ~/.config/ichor,"
     say "and your history in ~/Library/Application Support/Ichor."

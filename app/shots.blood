@@ -93,6 +93,48 @@ pub fn draw_all() -> u8 needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
         shot(s, "three-$tail")
         s.shown = s.seat("openrouter") ?? 0
         shot(s, "money-$tail")
+        s.prefs.tools = []
+        s.meet([Account { who: .Claude, id: "claude", mail: "me@home.com" }, Account { who: .Claude, id: "claude-work", mail: "me@work.com" }, Account { who: .Claude, id: "claude-client-paris", mail: "me@client.com" }])
+        s.fill("claude-work", "Team 5x", [Limit { span: .Session, used: 12.0, resets: s.now + 9240, long: 5 * HOUR }, Limit { span: .Week, used: 83.0, resets: s.now + DAY, long: WEEK }], [])
+        s.shown = s.seat("claude-client-paris") ?? 0
+        s.seats[s.shown].here = true
+        s.seats[s.shown].trouble = .SignedOut
+        shot(s, "accounts-$tail")
+        s.page = .Settings
+        shot(s, "accounts-settings-$tail")
+        s.page = .Add
+        shot(s, "accounts-add-$tail")
+        s.tools = [.Claude, .Codex]
+        s.browsers = [Browser { id: "com.apple.Safari", name: "Safari", at: "/Applications/Safari.app" }]
+        on_page(mut s, .Join(.Claude))
+        shot(s, "join-safari-$tail")
+        s.browsers = [Browser { id: "com.google.Chrome", name: "Chrome", at: "/Applications/Google Chrome.app" }]
+        shot(s, "join-$tail")
+        on_page(mut s, .Again(s.seat("claude-client-paris") ?? 0))
+        shot(s, "again-$tail")
+        on_page(mut s, .Join(.Claude))
+        s.join = .Some(Join { who: .Claude, id: "claude-2", until: s.now + 60, link: true })
+        shot(s, "join-waits-$tail")
+        s.join = .Some(Join { who: .Claude, id: "claude-2", twin: "me@home.com" })
+        shot(s, "join-twin-$tail")
+        s.join = .None
+        for i in 0..s.seats.len() { s.seats[i].follow = .Off }
+        s.page = .Board
+        shot(s, "unfollowed-$tail")
+        let bare = State.new(!dark)
+        bare.dark = dark
+        bare.offers = offers()
+        shot(bare, "start-$tail")
+        bare.page = .Settings
+        shot(bare, "start-settings-$tail")
+        on_page(mut bare, .Join(.Codex))
+        shot(bare, "start-install-$tail")
+        bare.tools = [.Codex]
+        shot(bare, "start-join-$tail")
+        on_page(mut bare, .Join(.OpenCode))
+        shot(bare, "start-key-$tail")
+        on_page(mut bare, .Join(.Copilot))
+        shot(bare, "start-editor-$tail")
     }
     0
 }
