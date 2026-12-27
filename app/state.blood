@@ -24,10 +24,15 @@ pub struct Seat {
     /// Its name in our files, then on the screen.
     pub id: str
     pub name: str
+    pub mail: str = ""
     pub follow: Follow = .Auto
     /// Signed in on this Mac.
     pub here: bool = false
     pub key: Key = Key {}
+    /// The last token that was turned down.
+    pub refused: str = ""
+    /// Until when not to look in the Keychain for it.
+    pub quiet: i64 = 0
     /// The question under way, 0 for none.
     pub asked: u64 = 0
     pub reading: Reading = Reading {}
@@ -56,6 +61,9 @@ pub enum Page {
     Add
     /// What to type for one of `State.offers`.
     Form(u64)
+    /// Signing in to a new account, or to the one of a seat.
+    Join(Who)
+    Again(u64)
 }
 
 /// A setting with more than two answers, asked with a menu of macOS.
@@ -64,7 +72,7 @@ pub enum Ask { Bar, Beside, Tint, Every, Low, Keys, Seat(u64), Option(u64) }
 
 /// A setting that is on or off.
 @derive(Copy, Eq)
-pub enum Flip { Back, Costs, Health, Updates, Login }
+pub enum Flip { Back, Spare, Costs, Health, Updates, Login }
 
 /// What a click asks of the main loop, which alone can reach outside.
 pub struct Todo {
@@ -77,6 +85,9 @@ pub struct Todo {
     pub look: bool = false
     pub update: bool = false
     pub ask: Option<Ask> = .None
+    pub join: bool = false
+    pub leave: bool = false
+    pub link: bool = false
     pub visit: str = ""
 }
 
@@ -117,6 +128,13 @@ pub struct State {
     pub range: u64 = 1
     pub search: str = ""
     pub typed: Vec<Setting> = []
+    pub join: Option<Join> = .None
+    /// The name you give to the next account.
+    pub called: str = ""
+    /// The one you use comes first.
+    pub browsers: Vec<Browser> = []
+    /// Those that can sign in without the Terminal.
+    pub tools: Vec<Who> = []
     /// The middle of the icon and the top of the panel, then how tall it may be.
     pub x: f32 = 0.0
     pub top: f32 = 0.0
@@ -133,7 +151,7 @@ pub const RANGES: [i64; 4] = [7, 30, 90, 365]
 @derive(Eq)
 pub enum Msg {
     Close, Back, Go(Page), Refresh, Show(u64), Step(i64), Range(u64), Change(Flip), Menu(Ask), Follow(u64)
-    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Keep, Look, Update, Quit, Tick, Flow
+    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Name(str), Keep, SignIn, Link, Look, Update, Quit, Tick, Flow
 }
 
 pub fn State.new(fr: bool) -> State {
@@ -167,7 +185,7 @@ pub fn State.sit(mut s: State) {
             if s.seat(t.id) is .None { s.seats.push(move next) }
         }
     }
-    for o in old { if o.who != .Added && s.seat(o.id) is .None { s.seats.push(o.clone()) } }
+    for o in old { if o.who != .Added && s.seat(o.id) is .None { s.place(o) } }
     s.shown = s.seat(s.prefs.shown) ?? 0
 }
 
@@ -177,7 +195,10 @@ pub fn State.write_tools(mut s: State) {
     for seat in s.seats { s.prefs.tools.push(Pick { id: seat.id.clone(), follow: seat.follow }) }
 }
 
-pub fn Seat.followed(seat: Seat) -> bool { match seat.follow { .On => true, .Off => false, .Auto => seat.here } }
+pub fn Seat.followed(seat: Seat) -> bool { match seat.follow { .On => true, .Off => false, .Auto => seat.here && !seat.is_stale() } }
+
+/// An old key of a tool you no longer use: it was refused, and never gave anything.
+fn Seat.is_stale(seat: Seat) -> bool { !seat.who.has_accounts() && seat.trouble == .SignedOut && seat.read_at == 0 }
 
 /// The tools on the board, in `seats`.
 pub fn State.board(s: State) -> Vec<u64> {
@@ -234,12 +255,13 @@ pub fn State.beside(s: State, i: u64) -> str {
 }
 
 fn State.page_before(s: State) -> Page {
-    match s.page { .Add => .Settings, .Form(_) => .Add, .Board | .Vial(_) | .Spend | .Settings => .Board }
+    match s.page { .Add => .Settings, .Form(_) => .Add, .Join(_) => if s.board().is_empty() { .Board } else { .Add }, .Again(_) | .Board | .Vial(_) | .Spend | .Settings => .Board }
 }
 
 pub fn on_page(mut s: State, p: Page) {
     s.page = p
     if p == .Add { s.search = "" }
+    if p is .Join(_) { s.called = "" }
     if p is .Form(i) {
         s.typed = []
         for f in s.offers[i].fields { s.typed.push(Setting { key: f.key.clone(), value: "" }) }
@@ -250,7 +272,10 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     if !(msg is .Flow) { s.stirred = true }
     match move msg {
         .Close => { s.open = false; s.newer.just = false }
-        .Back => if s.page == .Board { s.open = false } else { s.page = s.page_before() }
+        .Back => {
+            if (s.page is .Join(_) || s.page is .Again(_)) && s.join is .Some(_) { s.join = .None; s.todo.leave = true }
+            if s.page == .Board { s.open = false } else { s.page = s.page_before() }
+        }
         .Go(p) => on_page(mut s, p)
         .Refresh => s.todo.refresh = true
         .Show(i) => {
@@ -276,6 +301,7 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .Change(f) => {
             match f {
                 .Back => s.prefs.back = !s.prefs.back
+                .Spare => s.prefs.spare = !s.prefs.spare
                 .Costs => { s.prefs.costs = !s.prefs.costs; s.spend_at = 0 }
                 .Health => s.prefs.health = !s.prefs.health
                 .Updates => { s.prefs.updates = !s.prefs.updates; s.newer = Newer {} }
@@ -287,6 +313,7 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .Follow(i) => {
             s.seats[i].follow = if s.seats[i].followed() { .Off } else { .On }
             s.seats[i].next = 0
+            s.seats[i].quiet = 0
             s.write_tools()
             s.todo.save = true
         }
@@ -294,7 +321,10 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .Copy => s.todo.copy = true
         .Search(t) => s.search = t
         .Type { at, text } => if at < s.typed.len() { s.typed[at].value = text }
+        .Name(t) => s.called = t
         .Keep => s.todo.keep = true
+        .SignIn => s.todo.join = true
+        .Link => s.todo.link = true
         .Look => s.todo.look = true
         .Update => s.todo.update = true
         .Quit => s.todo.quit = true
@@ -305,18 +335,16 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
 
 /// In place of the numbers, or above them when they are old.
 pub fn Seat.says(seat: Seat, now: i64, fr: bool) -> str {
-    let app = if seat.who == .Added { seat.name.clone() } else { seat.who.home() }
     match seat.trouble {
         .None => {
             if seat.read_at > 0 { return "" }
             if seat.here || seat.asked != 0 { return pick(fr, "Relevé en cours…", "Reading…") }
-            if fr { "Connecte-toi dans $app" } else { "Sign in to $app" }
+            pick(fr, "Pas connecté", "Signed out")
         }
         .Offline => pick(fr, "Hors ligne", "Offline")
-        // A key is made by hand on the web: opening the tool does not renew it.
-        .SignedOut => if seat.who == .OpenCode { pick(fr, "Clé expirée, crée-en une sur opencode.ai", "Key expired, make one on opencode.ai") }
+        .SignedOut => if seat.who == .OpenCode { pick(fr, "Clé expirée", "Key expired") }
             else if seat.who == .Added { pick(fr, "Clé absente ou refusée", "No key, or it was refused") }
-            else if fr { "Session expirée, ouvre $app" } else { "Session expired, open $app" }
+            else { pick(fr, "Session expirée", "Session expired") }
         .Busy => {
             let t = lasting(seat.next - now, fr)
             if fr { "Trop de demandes, nouvel essai dans $t" } else { "Asked too often, trying again in $t" }
@@ -325,4 +353,17 @@ pub fn Seat.says(seat: Seat, now: i64, fr: bool) -> str {
         .Strange => pick(fr, "Réponse illisible", "Unreadable answer")
         .Said => seat.words.clone()
     }
+}
+
+/// The word of a button, what a screen reader says, and where it leads.
+pub fn State.mend(s: State, i: u64) -> Option<(str, str, Msg)> {
+    let seat = s.seats[i]
+    let lost = seat.trouble == .SignedOut
+    if !lost && (seat.trouble != .None || seat.read_at > 0 || seat.here || seat.asked != 0) { return .None }
+    if seat.who == .Added {
+        let .Some(k) = s.offer(seat.id) else { return .None }
+        return .Some((pick(s.fr, "Changer", "Change"), pick(s.fr, "Changer la clé", "Change the key"), .Go(.Form(k))))
+    }
+    let word = if lost { pick(s.fr, "Se reconnecter", "Sign in again") } else { pick(s.fr, "Se connecter", "Sign in") }
+    .Some((word.clone(), "$word, ${seat.name}", .Go(.Again(i))))
 }

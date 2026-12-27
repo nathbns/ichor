@@ -42,10 +42,11 @@ function liquidOf(rgb, dark) {
     return [shade(rgb, top * 0.4), shade(rgb, top)];
 }
 
-/** Top, bottom and surface of the liquid of the icon. */
-function iconLiquid(rgb, dark) {
+/** Top, bottom and surface of the liquid of the icon. `written` when a number is on it. */
+function iconLiquid(rgb, dark, written) {
     const top = dark ? clamp(vivid(rgb), 0.27, 0.33) : clamp(vivid(rgb), 0.3, 0.62);
-    return (dark ? [top, top * 0.35, top * 1.88] : [top, top * 0.71, top * 0.45]).map((l) => css(shade(rgb, l)));
+    const all = dark ? [top, top * 0.35, top * 1.88] : [top, top * 0.71, top * 0.45];
+    return all.map((l) => css(shade(rgb, !written ? l : dark ? Math.min(l, 0.19) : Math.max(l, 0.23))));
 }
 
 /** What each matter of a drawing looks like, for a full vial, a low one and an empty one. */
@@ -156,6 +157,7 @@ function vialCell(wide, high, level, t, mark) {
 // --- The icon of the menu bar ---------------------------------------------------------------------
 
 const GLASS = "M5.5 5.5C5.5 8 .5 6.4 .5 9V17.5A3 3 0 0 0 3.5 20.5H13.5A3 3 0 0 0 16.5 17.5V9C16.5 6.4 11.5 8 11.5 5.5Z";
+const FLASK = "M5.6 5.5C5.6 7.45 .5 6.2 .5 8.25V15.7A2.8 2.8 0 0 0 3.3 18.5H13.7A2.8 2.8 0 0 0 16.5 15.7V8.25C16.5 6.2 11.4 7.45 11.4 5.5Z";
 const WARN = { full: null, low: ["#ff9230", "#ff9f0a"], dry: ["#ff4245", "#ff453a"] };
 let icons = 0;
 
@@ -163,21 +165,21 @@ function icon(svg, left, height = left / 100, said = String(Math.round(left))) {
     if (!svg.firstChild) {
         const id = "i" + icons++;
         svg.setAttribute("viewBox", "0 0 17 22");
-        svg.innerHTML = `<defs><clipPath id="${id}c"><path d="${GLASS}"/></clipPath><linearGradient id="${id}g" x1="0" x2="0" y1="0" y2="1"><stop/><stop offset="1"/></linearGradient></defs>
+        svg.innerHTML = `<defs><clipPath id="${id}c"><path d="${FLASK}"/></clipPath><linearGradient id="${id}g" x1="0" x2="0" y1="0" y2="1"><stop/><stop offset="1"/></linearGradient></defs>
             <g clip-path="url(#${id}c)"><rect class="in" x="-4" width="25" fill="url(#${id}g)"/><rect class="line" x="-4" width="25" height="1"/></g>
-            <path d="${GLASS}" fill="none" stroke-width="1.1" stroke-linejoin="round"/><rect class="cork" x="4" y="1.4" width="9" height="2.7" rx=".9"/><text x="8.5" text-anchor="middle" fill="currentColor"/>`;
+            <path d="${FLASK}" fill="none" stroke-linejoin="round"/><rect class="cork" x="4.5" y="2.5" width="8" height="2" rx=".8"/><text x="8.5" text-anchor="middle" fill="currentColor"/>`;
     }
     const kind = left >= 25 ? "full" : left >= 10 ? "low" : "dry", warn = WARN[kind], dark = !light.matches;
-    const [top, deep, line] = iconLiquid(warn ? parseInt(warn[0].slice(1), 16) : tint[2], dark);
-    const y = 20.5 - 13 * height, stops = svg.querySelectorAll("stop");
+    const [top, deep, line] = iconLiquid(warn ? parseInt(warn[0].slice(1), 16) : tint[2], dark, said !== "");
+    const y = Math.min(18 - 11.5 * height, 17), stops = svg.querySelectorAll("stop");
     stops[0].setAttribute("stop-color", top); stops[1].setAttribute("stop-color", deep);
     const body = svg.querySelector(".in"), edge = svg.querySelector(".line");
-    body.setAttribute("y", y); body.setAttribute("height", Math.max(20.5 - y, 0));
-    edge.setAttribute("y", y); edge.setAttribute("fill", height > 0 ? line : "none");
+    body.setAttribute("y", y); body.setAttribute("height", height > 0 ? 18.5 - y : 0);
+    edge.setAttribute("y", y); edge.setAttribute("fill", height > 0 && !said ? line : "none");
     const rim = warn ? warn[1] : "currentColor";
     svg.querySelectorAll("path")[1].setAttribute("stroke", rim); svg.querySelector(".cork").setAttribute("fill", rim);
     const text = svg.querySelector("text"), long = said.length > 2;
-    text.setAttribute("y", long ? 18 : 18.5);
+    text.setAttribute("y", long ? 16.3 : 16.8);
     text.setAttribute("style", long ? "font:700 10.15px 'OpenMono Thin'" : "font:800 11.6px OpenMono");
     // The dot in the zero would fill it at this size.
     text.textContent = said.replaceAll("0", "O");
@@ -616,7 +618,7 @@ function boardOf(tool) {
     return out;
 }
 
-const backTo = (title) => el("div", { class: "title" }, el("button", { type: "button", class: "key back", "aria-label": "Back", onclick: () => goTo("board") }, chevron("left")), el("b", {}, title));
+const backTo = (title, back = () => goTo("board")) => el("div", { class: "title" }, el("button", { type: "button", class: "key back", "aria-label": "Back", onclick: back }, chevron("left")), el("b", {}, title));
 
 /** One limit: how it went down since it started, and where this pace leads. */
 function limitOf(tool, l) {
@@ -679,13 +681,42 @@ function show(still) {
     if (still) { drawVials(); drawChart(); } else pour();
 }
 
+// --- Several accounts -----------------------------------------------------------------------------
+
+const NEXT = [["home", 91], ["shop", 47], ["lab", 18], ["club", 73]];
+const STEPS = ["Your browser opens a private window", "Sign in with the other account", "Allow it: the account comes here"];
+const accounts = { all: [["Claude", 62], ["Claude work", 39], ["Codex", 81]], adding: false };
+
+function addAccount() {
+    const claudes = accounts.all.length - 1, [name, left] = NEXT[claudes - 2] ?? [claudes + 1, 100];
+    const added = `Claude ${name}`;
+    accounts.all.splice(claudes, 0, [added, left]);
+    turnTo(false, added);
+    $("#said").textContent = `${added} added`;
+}
+
+function turnTo(adding, added) {
+    accounts.adding = adding;
+    drawAccounts(added);
+    $("#accounts-panel .key.main").focus({ preventScroll: true });
+}
+
+function drawAccounts(added) {
+    const act = (word, onclick) => el("div", { class: "act" }, el("button", { type: "button", class: "key main", onclick }, word));
+    const tile = ([name, left]) => el("div", { class: name === added ? "tile new" : "tile" }, smallVial(left), el("span", {}, el("span", {}, name), " ", el("b", {}, left + "%")));
+    $("#accounts-panel").replaceChildren(...(accounts.adding
+        ? [backTo("Another Claude account", () => turnTo(false)), el("ol", { class: "steps" }, ...STEPS.map((step) => el("li", {}, step))), act("Sign in", addAccount)]
+        : [el("div", { class: "tiles" }, ...accounts.all.map(tile)), act("Add an account", () => turnTo(true))]));
+    $("#accounts-commands").replaceChildren(...accounts.all.map(([name]) => el("li", {}, name.toLowerCase().replace(" ", "-"))));
+}
+
 // --- The rest -------------------------------------------------------------------------------------
 
 function colourList() {
     $("#colours").replaceChildren(...TINTS.map((one) => el("li", {}, el("button", { type: "button", "aria-pressed": one === tint, style: `--one:${css(light.matches ? shade(one[2], 0.14) : liquidOf(one[2], true)[1])}`, onclick: () => choose(one) }, one[1]))));
 }
 
-function recolour() { mixInks(); colourList(); drawBig(); show(true); drawDesk(); drawPace(); paintBill(); }
+function recolour() { mixInks(); colourList(); drawBig(); show(true); drawAccounts(); drawDesk(); drawPace(); paintBill(); }
 function choose(one) { tint = one; recolour(); if (!calm.matches) push(WIDE / 2, 1.1); }
 
 document.querySelectorAll("[data-copy]").forEach((button) => {
@@ -751,7 +782,7 @@ tabsIn($("#bar-tabs"), ["What is left", "Time to the reset", "Nothing"], (i) => 
 tabsIn($("#spent-tabs"), BILLS.map((b) => b.name), (i) => { bill = BILLS[i]; bill.since = performance.now(); drawBill(); })(BILLS.indexOf(bill));
 tabsIn($("#shell-tabs"), ["Status", "Costs", "JSON"], drawShell);
 tabsIn($("#command-tabs"), COMMANDS.map((c) => c[0]), (i) => { $("#cmd").innerHTML = COMMANDS[i][1]; $("#cmd-note").textContent = COMMANDS[i][2]; });
-tabsReady = true; show(true); drawDesk(); drawPace(); drawBill(); drawShell(0); scrolled();
+tabsReady = true; show(true); drawAccounts(); drawDesk(); drawPace(); drawBill(); drawShell(0); scrolled();
 if (calm.matches) big.shown = big.goal;
 sizeBig();
 if (!calm.matches) { lastBig = performance.now(); requestAnimationFrame(frame); }

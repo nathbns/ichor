@@ -34,16 +34,18 @@ fn ask(mut seat: Seat, now: i64, pace: i64) needs { Ways } {
     if seat.asked != 0 { return }
     seat.next = now + pace
     if seat.who != .Added && !seat.key.is_good(now) {
-        // Asking for some can bring up a question from macOS: only once you said to follow them.
-        let forced = seat.follow == .On
-        seat.key = find_key(seat.who, forced)
+        seat.key = find_key(seat.who, seat.id)
+        // The command line tool of Cursor keeps another one in the Keychain. Asking for it can bring up a question
+        // from macOS: only once you said to follow it, and once is enough.
+        if seat.who == .Cursor && seat.follow == .On && now >= seat.quiet && (!seat.key.is_good(now) || seat.key.token == seat.refused) {
+            let other = cursor_key(keychain("cursor-access-token"))
+            if other.token.is_empty() { seat.quiet = now + DAY } else { seat.key = other }
+        }
         seat.here = !seat.key.token.is_empty()
         if !seat.here {
             seat.trouble = .None
             seat.reading = Reading {}
             seat.read_at = 0
-            // And once is enough.
-            if forced { seat.next = now + DAY }
             return
         }
         if !seat.key.is_good(now) {
@@ -102,6 +104,7 @@ pub fn Seat.hear(mut seat: Seat, status: i64, retry: i64, body: str, now: i64, p
         seat.next = now + FRESH
     } else if status == 401 || status == 403 {
         seat.trouble = .SignedOut
+        seat.refused = seat.key.token.clone()
         seat.key = Key {}
         seat.next = now + EVERY
     } else if status == 429 { seat.busy(retry, now) } else {
@@ -152,7 +155,7 @@ pub fn collect(mut s: State) -> bool needs { Ways } {
         if s.seats[i].trouble == .None { add_levels(s.levels.note(s.seats[i].id, s.seats[i].reading, s.now)) }
         if r.status == 401 && s.seats[i].who != .Cursor && s.seats[i].who != .Added {
             // The tool may have renewed its session since we read it.
-            let k = find_key(s.seats[i].who, false)
+            let k = find_key(s.seats[i].who, s.seats[i].id)
             if k.is_good(s.now) && k.token != old {
                 s.seats[i].key = move k
                 send(mut s.seats[i])
@@ -181,6 +184,7 @@ pub fn round(mut s: State, why: Why) needs { Ways } {
             .Opened => s.prefs.every != BY_HAND && (s.seats[i].here || s.seats[i].who == .Added) && old > FRESH
             .Asked => old > 5
         })
+        if why == .Asked { s.seats[i].quiet = 0 }
         if due { ask(mut s.seats[i], s.now, pace) }
         let url = s.seats[i].who.health_url()
         if s.prefs.health && s.seats[i].followed() && !url.is_empty() && s.seats[i].health_asked == 0 && s.now >= s.seats[i].health_next {
@@ -200,10 +204,32 @@ pub fn round(mut s: State, why: Why) needs { Ways } {
 /// Seconds until something is due.
 pub fn State.rest(s: State) -> i64 {
     if s.tinted > 0 { return 1 }
+    if s.joins() { return JOIN_EVERY }
     let at: i64 = s.now + 1800
     for seat in s.seats { if seat.follow != .Off && seat.asked == 0 { at = std.num.min<i64>(at, seat.next) } }
     if s.prefs.updates && s.newer.asked == 0 { at = std.num.min<i64>(at, s.newer.next) }
     std.num.max<i64>(at - s.now, 1)
+}
+
+const SPARE_SOON: i64 = DAY
+const SPARE_LEFT: f64 = 50.0
+
+/// A week about to start again with much of it unused, told once.
+pub fn Seat.spare(mut seat: Seat, now: i64, fr: bool) -> Option<News> {
+    if seat.trouble != .None { return .None }
+    for l in seat.reading.limits {
+        if l.span != .Week || !l.about.is_empty() || l.resets <= now { continue }
+        let key = "spare:${l.key()}"
+        if l.resets - now > SPARE_SOON { seat.told.retain { t => t != key }; continue }
+        let left = l.left(now)
+        if left < SPARE_LEFT || seat.told.contains(key) { continue }
+        seat.told.push(key)
+        return .Some(News {
+            title: if fr { "${seat.name}\u{a0}: ${percent(left, fr)} à utiliser" } else { "${seat.name}: ${percent(left, fr)} left to use" }
+            body: if fr { "La semaine repart dans ${lasting(l.resets - now, fr)}" } else { "The week starts again in ${lasting(l.resets - now, fr)}" }, limit: l.key(), left, event: "spare"
+        })
+    }
+    .None
 }
 
 pub struct News { title: str, body: str, limit: str, left: f64, event: str }

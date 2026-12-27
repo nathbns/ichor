@@ -137,11 +137,12 @@ test "settings: what is written reads back, and a broken line is skipped" {
     p.every = BY_HAND
     p.low = 0
     p.back = false
+    p.spare = false
     p.keys = 2
     p.hook = "/bin/echo"
     p.tools = [Pick { id: "zai", follow: .On }, Pick { id: "claude", follow: .Off }]
     let q = Prefs.parse(p.written())
-    assert q.bar == "each" && q.beside == .Time && q.liquid == "#9a5bf5" && q.every == BY_HAND && q.low == 0 && !q.back && q.costs && q.keys == 2 && q.hook == "/bin/echo"
+    assert q.bar == "each" && q.beside == .Time && q.liquid == "#9a5bf5" && q.every == BY_HAND && q.low == 0 && !q.back && !q.spare && q.costs && q.keys == 2 && q.hook == "/bin/echo"
     assert q.tools.len() == 2 && q.tools[0].id == "zai" && q.tools[0].follow == .On && q.tools[1].follow == .Off
     let r = Prefs.parse("# hello\nevery = 3\nlow = 400\nshortcut = 99\nbeside\n  costs =  off \n[tools]\ncodex = maybe\n")
     assert r.every == 300 && r.low == 10 && r.keys == 0 && !r.costs && r.bar == "lowest"

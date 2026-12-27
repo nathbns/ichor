@@ -210,6 +210,19 @@ code .end { white-space: nowrap; }
 [aria-checked="true"] .switch { background: var(--on); }
 [aria-checked="true"] .switch::before { transform: translateX(calc(14 * var(--u))); }
 
+.panel.short { min-height: calc(190 * var(--u)); }
+.short .tile:hover { background: none; }
+.short .tile.new { animation: come .45s cubic-bezier(.2, .9, .3, 1); }
+@keyframes come { from { opacity: 0; transform: translateY(8px); } }
+.short .steps { list-style: none; counter-reset: step; padding: 0 calc(18 * var(--u)); font-size: calc(13 * var(--u)); }
+.short .steps li { counter-increment: step; display: flex; align-items: center; gap: calc(9 * var(--u)); height: calc(28 * var(--u)); }
+.short .steps li::before { content: counter(step); display: grid; place-items: center; width: calc(18 * var(--u)); height: calc(18 * var(--u)); border-radius: 50%; background: var(--chip); color: var(--soft); font-size: calc(11 * var(--u)); font-weight: 600; }
+.short .act { margin-top: auto; display: flex; justify-content: flex-end; padding: calc(12 * var(--u)) calc(14 * var(--u)) calc(14 * var(--u)); }
+.short .tiles { border-bottom: 0; padding-bottom: 0; }
+.commands { list-style: none; padding: 0; color: var(--soft); }
+.commands li { padding: 5px 0; }
+.commands li::before { content: "$ "; color: var(--word); }
+
 .colours { list-style: none; padding: 0; }
 .colours button { display: flex; align-items: center; gap: 12px; padding: 5px 12px 5px 6px; margin-left: -6px; border-radius: 9px; color: var(--soft); }
 .colours button:hover { color: var(--ink); background: var(--hover); }
@@ -276,4 +289,4 @@ footer { margin-right: 304px; padding: 56px 0 72px; display: grid; gap: 8px; fon
     .bill .tokens { display: none; }
     .facts > div { grid-template-columns: 1fr; gap: 2px; }
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .switch, .switch::before, .banner { transition: none; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .switch, .switch::before, .banner { transition: none; } .short .tile.new { animation: none; } }

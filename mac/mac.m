@@ -537,6 +537,24 @@ int64_t ichor_resources(uint8_t *out, size_t cap) {
     }
 }
 
+int64_t ichor_browsers(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSURL *page = [NSURL URLWithString:@"https://example.com"];
+        NSURL *own = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:page];
+        NSMutableArray<NSURL *> *all = own ? [NSMutableArray arrayWithObject:own] : [NSMutableArray array];
+        for (NSURL *u in [NSWorkspace.sharedWorkspace URLsForApplicationsToOpenURL:page]) if (![u isEqual:own]) [all addObject:u];
+        NSMutableString *text = [NSMutableString string];
+        for (NSURL *u in all) {
+            NSString *bundle = [NSBundle bundleWithURL:u].bundleIdentifier;
+            if (bundle) [text appendFormat:@"%@\t%@\t%@\n", bundle, u.lastPathComponent.stringByDeletingPathExtension, u.path];
+        }
+        NSData *d = [text dataUsingEncoding:NSUTF8StringEncoding];
+        if (d.length > cap) return 0;
+        memcpy(out, d.bytes, d.length);
+        return (int64_t)d.length;
+    }
+}
+
 // Tells the one already running to show its panel.
 uint32_t ichor_already_running(void) {
     @autoreleasepool {

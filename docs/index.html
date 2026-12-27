@@ -32,7 +32,7 @@
 <main class="wrap" id="top">
     <section class="hero">
         <h1>What’s <span id="poured">left</span> of your AI plans.</h1>
-        <p>Ichor lives in the menu bar of your Mac. It shows <a class="turn" href="#left-of-it">how much is left</a> of your Claude, Codex or Copilot plan, says <a class="turn" href="#last">if it will last</a>, and adds up <a class="turn" href="#spent">what you spent</a>. It knows <a class="turn" href="#tools">90 tools</a>.</p>
+        <p>Ichor lives in the menu bar of your Mac. It shows <a class="turn" href="#left-of-it">how much is left</a> of your Claude, Codex or Copilot plan, says <a class="turn" href="#last">if it will last</a>, and adds up <a class="turn" href="#spent">what you spent</a>. It knows <a class="turn" href="#tools">90 tools</a>, and <a class="turn" href="#accounts">all your accounts</a>.</p>
         <p class="needs"><b>Free and open source.</b> MIT license. macOS 15 or later, Apple chip.</p>
         <div class="tabs js" id="command-tabs"></div>
         <div class="command"><code id="cmd">curl -fsSL <span class="end">https://ichor.ben-soussan.com/install.sh</span> <span class="end">| sh</span></code><button class="key main js" type="button" data-copy="cmd">Copy</button></div>
@@ -76,6 +76,15 @@
             <div class="tabs js" id="panel-tabs"></div>
             <p class="hint">One click on the icon. <b>Switch tools, click a vial, hover the chart.</b></p>
             <div class="stage js"><div class="panel" id="panel"></div><ul class="colours" id="colours"></ul></div>
+        </div>
+    </section>
+    <section class="band" id="accounts">
+        <div class="about"><h2>All your accounts</h2>
+            <p>One Claude for work, one for yourself? Add as many as you want, Claude or Codex.</p>
+            <p>Each has its own vial, and its own command in your terminal.</p></div>
+        <div class="demo">
+            <p class="hint js">Two clicks and a sign-in. <b>Add an account.</b></p>
+            <div class="stage js"><div class="panel short" id="accounts-panel"></div><ul class="commands" id="accounts-commands" aria-label="Commands"></ul></div>
         </div>
     </section>
     <section class="band" id="spent">

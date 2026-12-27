@@ -109,25 +109,21 @@ fn folder(name: str, usual: str) -> str needs { std.sys.Env } {
     std.sys.Env.var_non_empty(name) ?? "${std.sys.Env.var_non_empty("HOME") ?? ""}/$usual"
 }
 
-/// `ask` lets a question from macOS come up, for what we may not read without one.
-pub fn find_key(who: Who, ask: bool) -> Key needs { std.sys.Fs, std.sys.Process, std.sys.Env, mac.Sys } {
+pub fn find_key(who: Who, id: str) -> Key needs { std.sys.Fs, std.sys.Process, std.sys.Env, mac.Sys } {
     let k = match who {
         .Claude => {
-            let kept = claude_key(keychain("Claude Code-credentials"))
-            if kept.token.is_empty() { claude_key(file("${folder("CLAUDE_CONFIG_DIR", ".claude")}/.credentials.json")) } else { kept }
+            let at = account_folder(who, id)
+            let kept = claude_key(keychain(claude_safe(at, home())))
+            if kept.token.is_empty() { claude_key(file("$at/.credentials.json")) } else { kept }
         }
-        .Codex => codex_key(file("${folder("CODEX_HOME", ".codex")}/auth.json"))
+        .Codex => codex_key(file("${account_folder(who, id)}/auth.json"))
         .Copilot => {
             let at = "${folder("XDG_CONFIG_HOME", ".config")}/github-copilot"
             let kept = copilot_key(file("$at/apps.json"))
             if kept.token.is_empty() { copilot_key(file("$at/hosts.json")) } else { kept }
         }
         .OpenCode => opencode_key(file("${folder("XDG_DATA_HOME", ".local/share")}/opencode/auth.json"))
-        .Cursor => {
-            // Cursor locks its own copy up. Its command line tool keeps one in the Keychain.
-            let kept = cursor_key(cursor_app())
-            if kept.token.is_empty() && ask { cursor_key(keychain("cursor-access-token")) } else { kept }
-        }
+        .Cursor => cursor_key(cursor_app())
         // Its own process finds what it needs.
         .Added => Key {}
     }

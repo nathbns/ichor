@@ -26,6 +26,8 @@ pub struct Prefs {
     pub low: i64 = 10
     /// Tell when an empty limit starts again.
     pub back: bool = true
+    /// Tell when a week ends soon with much of it left.
+    pub spare: bool = true
     /// Read the journals for what was spent.
     pub costs: bool = true
     /// Ask whether the services are down.
@@ -48,7 +50,7 @@ pub fn Prefs.written(p: Prefs) -> str {
     let out = "# Ichor. A tool is on, off, or auto for once it is signed in.\n"
     let beside: str = match p.beside { .Percent => "percent", .Time => "time", .Nothing => "nothing" }
     let every = if p.every == BY_HAND { "hand" } else if p.every == ADAPTIVE { "adaptive" } else { "${p.every}" }
-    out.push("bar = ${p.bar}\nbeside = $beside\nliquid = ${p.liquid}\nevery = $every\nlow = ${p.low}\nback = ${on_off(p.back)}\n")
+    out.push("bar = ${p.bar}\nbeside = $beside\nliquid = ${p.liquid}\nevery = $every\nlow = ${p.low}\nback = ${on_off(p.back)}\nspare = ${on_off(p.spare)}\n")
     out.push("costs = ${on_off(p.costs)}\nhealth = ${on_off(p.health)}\nupdates = ${on_off(p.updates)}\nshortcut = ${p.keys}\nhook = ${p.hook}\nshown = ${p.shown}\n\n[tools]\n")
     for t in p.tools {
         let f: str = match t.follow { .Auto => "auto", .On => "on", .Off => "off" }
@@ -78,6 +80,7 @@ pub fn Prefs.parse(s: str) -> Prefs {
         if key == "every" { p.every = if value == "hand" { BY_HAND } else if value == "adaptive" { ADAPTIVE } else if n >= 60 { std.num.min<i64>(n, DAY) } else { 300 } }
         if key == "low" && n >= 0 && n <= 99 { p.low = n }
         if key == "back" { p.back = value != "off" }
+        if key == "spare" { p.spare = value != "off" }
         if key == "costs" { p.costs = value != "off" }
         if key == "health" { p.health = value != "off" }
         if key == "updates" { p.updates = value != "off" }
@@ -93,8 +96,11 @@ fn prefs_folder() -> str needs { std.sys.Env } { "${folder("XDG_CONFIG_HOME", ".
 pub fn load_prefs() -> Prefs needs { std.sys.Env, std.sys.Fs } { Prefs.parse(file("${prefs_folder()}/config")) }
 
 /// For your eyes only, and never half written.
-fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$path.new"), .Truncate, 384)?
+fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { write_as(path, text, 384)? }
+
+/// `rights` is 384 to read and write, 448 to run as well.
+fn write_as(path: str, text: str, rights: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$path.new"), .Truncate, rights)?
     let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
     std.sys.Fs.close(move fd)?
     wrote?

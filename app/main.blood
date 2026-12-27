@@ -61,6 +61,12 @@ fn look_around(mut s: State) needs { mac.Sys } {
     s.calm = mac.Sys.reduce_motion() == 1
 }
 
+fn look_at_mac(mut s: State) needs { std.sys.Env, std.sys.Fs, mac.Sys } {
+    look_for_accounts(mut s)
+    s.browsers = browsers()
+    s.tools = tools_here()
+}
+
 fn minutes(d: std.time.DateTime) -> i64 { std.time.days_from_civil(d.date) * 1440 + d.time.hour.to_i64() * 60 + d.time.minute.to_i64() }
 
 /// The time it is here, for the days and the hours we write.
@@ -76,7 +82,9 @@ fn warn(mut s: State) needs { ui.desktop.Host, std.sys.Stdio, mac.Sys } {
     let i: u64 = 0
     while i < s.seats.len() {
         if !s.seats[i].followed() { i += 1; continue }
-        let .Some(n) = s.seats[i].news(s.now, s.prefs.low, s.fr) else { i += 1; continue }
+        let one = s.seats[i].news(s.now, s.prefs.low, s.fr)
+        if one is .None && s.prefs.spare { one = s.seats[i].spare(s.now, s.fr) }
+        let .Some(n) = one else { i += 1; continue }
         if n.event == "back" && !s.prefs.back { continue }
         let sent = try ui.desktop.notify(ui.desktop.Notification { title: n.title.clone(), body: n.body.clone() })
         if sent.is_err() { std.sys.Stdio.eprintln("ichor: macOS would not show a notification") }
@@ -96,8 +104,8 @@ fn events(mut s: State) -> bool needs { Reach } {
         s.stirred = true
         look_at_clock(mut s)
         if e == mac.EV_ICON {
-            if s.open { s.open = false } else { open_at(mut s, .Board) }
-        } else if e == mac.EV_OPEN { open_at(mut s, .Board) } else if e == mac.EV_SETTINGS { open_at(mut s, .Settings) }
+            if s.open { s.open = false } else { look_at_mac(mut s); open_at(mut s, s.join_page()) }
+        } else if e == mac.EV_OPEN { look_at_mac(mut s); open_at(mut s, s.join_page()) } else if e == mac.EV_SETTINGS { open_at(mut s, .Settings) }
         else if e == mac.EV_OUTSIDE { s.open = false; s.newer.just = false } else if e == mac.EV_REFRESH { round(mut s, .Asked) }
         else if e == mac.EV_COLOUR { s.prefs.liquid = hex(mac.Sys.picked_colour()); s.tinted = s.now }
         else if e == mac.EV_WOKE { round(mut s, .Opened) } else if e == mac.EV_LOOK { look_around(mut s) }
@@ -175,17 +183,20 @@ fn answer(mut s: State, a: Ask) needs { Reach } {
             let offer = s.offer(s.seats[i].id)
             let added = s.seats[i].who == .Added
             lines = [pick(fr, "Suivre", "Follow"), pick(fr, "Ne pas suivre", "Do not follow"), if added { "-" } else { pick(fr, "Suivre une fois connecté", "Follow once signed in") }, "-", pick(fr, "Monter", "Move up"), pick(fr, "Descendre", "Move down")]
+            if s.seats[i].who.has_accounts() { for l in ["-", pick(fr, "Ouvrir dans le Terminal", "Open in the Terminal"), pick(fr, "Se reconnecter…", "Sign in again…")] { lines.push(l.clone()) } }
             if added { for l in ["-", pick(fr, "Changer sa clé…", "Change its key…"), pick(fr, "Retirer", "Remove")] { lines.push(l.clone()) } }
             let state: i64 = match s.seats[i].follow { .On => 0, .Off => 1, .Auto => 2 }
             let .Some(n) = choose(lines, state) else { return }
             if n < 3 { s.seats[i].follow = if n == 0 { .On } else if n == 1 { .Off } else { .Auto }; s.seats[i].next = 0 }
             let front = s.seats[s.shown].id.clone()
-            if n == 4 && i > 0 || n == 5 && i + 1 < s.seats.len() {
-                let to = if n == 4 { i - 1 } else { i + 1 }
+            let beside: Option<u64> = if n == 4 || n == 5 { s.next_to(i, n == 4) } else { .None }
+            if beside is .Some(to) {
                 let one = s.seats[i].clone()
                 s.seats[i] = s.seats[to].clone()
                 s.seats[to] = move one
             }
+            if n == 7 && !added { wake(mut s, i); return }
+            if n == 8 && !added { on_page(mut s, .Again(i)); return }
             if n == 7 { if offer is .Some(k) { on_page(mut s, .Form(k)) } }
             if n == 8 {
                 if offer is .Some(k) {
@@ -231,6 +242,13 @@ fn keep(mut s: State) needs { Reach } {
     save_prefs(s.prefs)
 }
 
+fn wake(mut s: State, i: u64) needs { Reach } {
+    s.open = false
+    let who = s.seats[i].who
+    let (tool, _, _) = who.command()
+    let _ = open_terminal("${cache_folder()}/open", "${open_script(who, own_folder(who, s.seats[i].id), s.fr)}exec $tool\n")
+}
+
 /// What was clicked in the panel. False to quit.
 fn chores(mut s: State) -> bool needs { Reach } {
     let t = std.mem.replace(mut s.todo, Todo {})
@@ -238,7 +256,16 @@ fn chores(mut s: State) -> bool needs { Reach } {
     if t.login { s.login = mac.Sys.login_item(if s.login == 1 { mac.LOGIN_OFF } else { mac.LOGIN_ON }) }
     if t.ask is .Some(a) { answer(mut s, a) }
     if t.keep { keep(mut s) }
-    if !t.visit.is_empty() { let _ = mac.Sys.open_page(std.bytes.of_str(t.visit)); s.open = false }
+    if t.leave { forget_sign_in() }
+    if t.join {
+        if s.page is .Join(who) { sign_in(mut s, who, new_account(s, who, s.called)) }
+        if s.page is .Again(i) { sign_in(mut s, s.seats[i].who, s.seats[i].id.clone()) }
+    }
+    if t.link { if s.join is .Some(j) { mac.Sys.copy(std.bytes.of_str(file("${j.at}/link"))) } }
+    if !t.visit.is_empty() {
+        let _ = mac.Sys.open_page(std.bytes.of_str(t.visit))
+        if !(s.page is .Again(_) || s.page is .Join(_)) { s.open = false }
+    }
     if t.copy { mac.Sys.copy(std.bytes.of_str(s.spend.as_text(s.today(), s.fr))) }
     if t.refresh { round(mut s, .Asked) }
     if t.look { s.newer.look(s.now) }
@@ -258,7 +285,9 @@ fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host }
     s.prefs = load_prefs()
     s.offers = offers()
     s.kept = kept_names()
+    look_at_mac(mut s)
     s.sit()
+    write_commands(s)
     s.login = mac.Sys.login_item(mac.LOGIN_ASK)
     look_at_clock(mut s)
     s.levels = load_levels(s.now)
@@ -285,6 +314,12 @@ fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host }
         look_at_clock(mut s)
         s.low_power = mac.Sys.low_power() == 1
         let stay = events(mut s) && chores(mut s)
+        if !s.open && !s.joins() { s.join = .None }
+        if look_for_account(mut s) {
+            let shown = s.shown
+            open_at(mut s, s.join_page())
+            s.shown = shown
+        }
         // A colour is saved once the mouse has settled on it.
         if s.tinted > 0 && (!stay || s.now > s.tinted) { s.tinted = 0; save_prefs(s.prefs) }
         if !stay { return 0 }
