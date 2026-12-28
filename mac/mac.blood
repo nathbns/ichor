@@ -21,6 +21,8 @@ pub const EV_LOOK: u32 = 8
 pub const EV_OPEN: u32 = 9
 /// Another colour was chosen in the panel of `pick_colour`.
 pub const EV_COLOUR: u32 = 10
+/// Something was done to a widget: `widget_said` tells what.
+pub const EV_WIDGET: u32 = 11
 
 pub extern service Sys {
     fn start(tip: [u8], menu: [u8]) -> u32 = "ichor_start"
@@ -42,6 +44,13 @@ pub extern service Sys {
     fn highlight(on: u32) = "ichor_highlight"
     /// Middle x and bottom y of the icon, then the visible frame of its screen.
     fn place(mut out: [f32]) -> u32 = "ichor_place"
+    /// Puts a widget on the desktop, or changes it. `x` and `top` are its place as `place` counts, `said` is for a
+    /// screen reader, and `bgra` its picture, two pixels for a point.
+    fn widget(id: [u8], x: f32, top: f32, wide: f32, high: f32, dark: u32, said: [u8], bgra: [u8]) = "ichor_widget"
+    /// Takes away the widgets that are not in this list, one a line.
+    fn keep_widgets(ids: [u8]) = "ichor_keep_widgets"
+    /// "click", "menu" or "moved", the widget, and its place, with tabs between them. 0 for nothing more.
+    fn widget_said(mut out: [u8]) -> i64 = "ichor_widget_said"
     /// A menu under the mouse, one line each, "-" for a rule. Which one was chosen, or -1.
     fn choose(lines: [u8], now: i32) -> i32 = "ichor_choose"
     /// The keys that open the panel from anywhere, no keys when `mods` is 0. 0 when they are taken.

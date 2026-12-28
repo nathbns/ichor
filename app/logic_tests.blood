@@ -129,10 +129,32 @@ test "the icon: the short limit, then the tightest long one; one model does not 
     assert Reading {}.lowest(NOW) == -1.0
 }
 
+test "one number for a tool: its session, unless the week is empty" {
+    let r = Reading { limits: [
+        Limit { span: .Week, about: "Opus", used: 100.0, resets: NOW + DAY, long: WEEK }, Limit { span: .Session, used: 20.0, resets: NOW + HOUR, long: 5 * HOUR }, Limit { span: .Week, used: 70.0, resets: NOW + 3 * DAY, long: WEEK }
+    ] }
+    assert r.main(NOW, false) is .Some(a) && a == 1
+    assert r.main(NOW, true) is .Some(b) && b == 2
+    // The week is almost empty: the session says nothing of it.
+    r.limits[2].used = 90.0
+    assert r.main(NOW, false) is .Some(e) && e == 1
+    r.limits[2].used = 98.0
+    assert r.main(NOW, false) is .Some(f) && f == 2
+    r.limits[2].used = 100.0
+    assert r.main(NOW, false) is .Some(c) && c == 2
+    // Both are empty: the session comes back first, and changes nothing.
+    r.limits[1].used = 100.0
+    assert r.main(NOW, false) is .Some(d) && d == 2
+    let part = Reading { limits: [Limit { span: .Month, about: "Chat", used: 40.0, long: 30 * DAY }] }
+    assert part.main(NOW, false) is .Some(e) && e == 0
+    assert Reading {}.main(NOW, false) is .None
+}
+
 test "settings: what is written reads back, and a broken line is skipped" {
     let p = Prefs {}
     p.bar = "each"
     p.beside = .Time
+    p.by_lowest = true
     p.liquid = "#9a5bf5"
     p.every = BY_HAND
     p.low = 0
@@ -142,10 +164,10 @@ test "settings: what is written reads back, and a broken line is skipped" {
     p.hook = "/bin/echo"
     p.tools = [Pick { id: "zai", follow: .On }, Pick { id: "claude", follow: .Off }]
     let q = Prefs.parse(p.written())
-    assert q.bar == "each" && q.beside == .Time && q.liquid == "#9a5bf5" && q.every == BY_HAND && q.low == 0 && !q.back && !q.spare && q.costs && q.keys == 2 && q.hook == "/bin/echo"
+    assert q.bar == "each" && q.beside == .Time && q.by_lowest && q.liquid == "#9a5bf5" && q.every == BY_HAND && q.low == 0 && !q.back && !q.spare && q.costs && q.keys == 2 && q.hook == "/bin/echo"
     assert q.tools.len() == 2 && q.tools[0].id == "zai" && q.tools[0].follow == .On && q.tools[1].follow == .Off
     let r = Prefs.parse("# hello\nevery = 3\nlow = 400\nshortcut = 99\nbeside\n  costs =  off \n[tools]\ncodex = maybe\n")
-    assert r.every == 300 && r.low == 10 && r.keys == 0 && !r.costs && r.bar == "lowest"
+    assert r.every == 300 && r.low == 10 && r.keys == 0 && !r.by_lowest && !r.costs && r.bar == "lowest"
     assert r.tools[0].follow == .Auto
 }
 

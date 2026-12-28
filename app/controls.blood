@@ -71,22 +71,21 @@ fn bar(mut v: ui.View<Msg>, key: str, part: f64, wide: f32, look: Look) {
 }
 
 /// A coin, for a tool that only tells of money.
-fn coin(mut v: ui.View<Msg>, look: Look) {
-    v.row("coin", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 11.0, border_w: 1.3, border: .Some(look.soft), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+fn coin(mut v: ui.View<Msg>, size: f32, look: Look) {
+    v.row("coin", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: size / 2.0, border_w: 1.3, border: .Some(look.soft), bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.decorative()
-        v.text("sign", "$$", ink(mut v, 12.0, STRONG, look.word()))
+        v.text("sign", "$$", ink(mut v, size * 0.55, STRONG, look.word()))
     }
 }
 
 /// How much larger than in the menu bar.
 const TILE_VIAL: f32 = 1.3
 
-fn glass_at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * TILE_VIAL, y * TILE_VIAL) }
+fn glass_at(k: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }
 
-/// The vial of the tiles: slimmer than in the menu bar, as no number is in it.
-fn small_vial(mut v: ui.View<Msg>, left: f64, look: Look) {
+/// The vial of the tiles: slimmer than in the menu bar, as no number is in it. `k` is how much larger.
+fn small_vial(mut v: ui.View<Msg>, left: f64, k: f32, look: Look) {
     let l = look.liquid(left)
-    let k = TILE_VIAL
     // The last drops still show.
     let deep = if left <= 0.0 { 0.0 } else { std.num.max<f32>((left / 100.0).to_f32() * 13.0, 2.0) }
     v.stack("small", ui.Box { w: .Fixed(17.0 * k), h: .Fixed(22.0 * k) }) { mut v =>
@@ -107,14 +106,14 @@ fn small_vial(mut v: ui.View<Msg>, left: f64, look: Look) {
         }
         v.canvas_static("glass", ui.Size { w: 17.0 * k, h: 22.0 * k }) { mut c =>
             let st = pen(1.35, look.soft)
-            c.cubic_bezier(glass_at(5.5, 5.0), glass_at(5.5, 8.0), glass_at(0.7, 6.4), glass_at(0.7, 9.4), st)
-            c.line(glass_at(0.7, 9.4), glass_at(0.7, 17.5), st)
-            c.quad_bezier(glass_at(0.7, 17.5), glass_at(0.7, 20.5), glass_at(3.7, 20.5), st)
-            c.line(glass_at(3.7, 20.5), glass_at(13.3, 20.5), st)
-            c.quad_bezier(glass_at(13.3, 20.5), glass_at(16.3, 20.5), glass_at(16.3, 17.5), st)
-            c.line(glass_at(16.3, 17.5), glass_at(16.3, 9.4), st)
-            c.cubic_bezier(glass_at(16.3, 9.4), glass_at(16.3, 6.4), glass_at(11.5, 8.0), glass_at(11.5, 5.0), st)
-            c.line(glass_at(5.0, 2.7), glass_at(12.0, 2.7), pen(3.2, look.soft))
+            c.cubic_bezier(glass_at(k, 5.5, 5.0), glass_at(k, 5.5, 8.0), glass_at(k, 0.7, 6.4), glass_at(k, 0.7, 9.4), st)
+            c.line(glass_at(k, 0.7, 9.4), glass_at(k, 0.7, 17.5), st)
+            c.quad_bezier(glass_at(k, 0.7, 17.5), glass_at(k, 0.7, 20.5), glass_at(k, 3.7, 20.5), st)
+            c.line(glass_at(k, 3.7, 20.5), glass_at(k, 13.3, 20.5), st)
+            c.quad_bezier(glass_at(k, 13.3, 20.5), glass_at(k, 16.3, 20.5), glass_at(k, 16.3, 17.5), st)
+            c.line(glass_at(k, 16.3, 17.5), glass_at(k, 16.3, 9.4), st)
+            c.cubic_bezier(glass_at(k, 16.3, 9.4), glass_at(k, 16.3, 6.4), glass_at(k, 11.5, 8.0), glass_at(k, 11.5, 5.0), st)
+            c.line(glass_at(k, 5.0, 2.7), glass_at(k, 12.0, 2.7), pen(3.2, look.soft))
         }
     }
 }

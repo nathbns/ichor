@@ -76,7 +76,7 @@ fn Look.fill(look: Look) -> ui.Color { ui.Color.mix_srgb(look.full.deep, look.fu
 fn Look.strong(look: Look, l: Liquid) -> ui.Color { if look.dark { l.top } else { ui.Color.mix_srgb(l.deep, l.top, 0.25) } }
 
 /// The colour says how much is left, the same for every tool.
-fn Look.liquid(look: Look, left: f64) -> Liquid { if left < 10.0 { look.dry } else if left < 25.0 { look.low } else { look.full } }
+fn Look.liquid(look: Look, left: f64) -> Liquid { if left < ALMOST_DRY { look.dry } else if left < 25.0 { look.low } else { look.full } }
 
 fn ink(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
     v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })

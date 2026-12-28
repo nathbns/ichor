@@ -1,0 +1,117 @@
+namespace ichor
+
+const SCREEN: (f32, f32, f32, f32) = (0.0, 0.0, 1440.0, 868.0)
+
+test "widgets: what is written reads back, and an older Ichor skips it" {
+    let p = Prefs { widgets: [Widget { id: "claude-work", wide: true, x: -1200, top: 840 }, Widget { id: EVERY_TOOL.clone(), x: 20, top: 700 }], tools: [Pick { id: "claude", follow: .On }] }
+    let q = Prefs.parse(p.written())
+    assert q.widgets.len() == 2 && q.tools.len() == 1
+    assert q.widgets[0].id == "claude-work" && q.widgets[0].wide && q.widgets[0].x == -1200 && q.widgets[0].top == 840
+    assert q.widgets[1].id == EVERY_TOOL && !q.widgets[1].wide
+    for bad in ["", "claude", "claude small 20", "claude small 20 a", " small 1 2"] { assert Widget.parse(bad) is .None }
+    assert Prefs.parse("widget = claude small 1 2\nwidget = claude wide 3 4\n").widgets.len() == 1
+    // Before the tools: a line it does not know would be one of them.
+    assert p.written().find("widget = ")? < p.written().find("[tools]")?
+}
+
+test "a widget takes a free place, on the screen" {
+    let s = State.new(false)
+    for i in 0..5u64 { s.seats[i].here = true }
+    for id in [EVERY_TOOL, "claude", "codex", SPENT, "copilot", "cursor"] {
+        let w = Widget { id: id.clone() }
+        let (x, top) = s.free_place(w, SCREEN)
+        let (wide, high) = s.widget_size(w)
+        assert x >= 20 && x.to_f32() + wide <= 1440.0 && top <= 848 && top.to_f32() - high >= 0.0
+        for o in s.prefs.widgets {
+            let (ow, oh) = s.widget_size(o)
+            assert x.to_f32() >= o.x.to_f32() + ow || o.x.to_f32() >= x.to_f32() + wide || top.to_f32() <= o.top.to_f32() - oh || o.top.to_f32() <= top.to_f32() - high
+        }
+        w.x = x
+        w.top = top
+        s.prefs.widgets.push(w)
+    }
+    assert s.is_pinned("codex") && !s.is_pinned("opencode") && s.on_desktop().len() == 6
+    s.seats[s.seat("codex") ?? 0].follow = .Off
+    s.prefs.costs = false
+    assert s.on_desktop().len() == 4 && s.prefs.widgets.len() == 6
+}
+
+test "a widget says something else when a number or the time that is left changes" {
+    let s = State.new(false)
+    s.now = NOW
+    s.seats[0].here = true
+    s.seats[0].read_at = NOW
+    s.seats[0].reading.limits = [Limit { span: .Session, used: 38.0, resets: NOW + 9240, long: 5 * HOUR }, Limit { span: .Week, used: 10.0, resets: NOW + 3 * DAY, long: WEEK }]
+    let one = Widget { id: "claude" }
+    let all = Widget { id: EVERY_TOOL.clone(), wide: true }
+    let (a, b) = (s.widget_words(one), s.widget_words(all))
+    assert a.contains("Claude") && a.contains("Session 62% 2h 34m") && b == a
+    // Four of them have no room for the time.
+    for i in 1..4u64 { s.seats[i].here = true }
+    b = s.widget_words(all)
+    assert b.contains("62%") && !b.contains("2h")
+    s.now += 60
+    assert s.widget_words(one) != a && s.widget_words(all) == b
+    s.seats[0].reading.limits[0].used = 50.0
+    assert s.widget_words(all) != b
+    assert s.widget_size(Widget { id: "claude", wide: true }).0 == WIDE && s.widget_size(Widget { id: "codex", wide: true }).0 == SMALL
+    for i in 0..s.seats.len() { s.seats[i].next = NOW + DAY }
+    s.newer.next = NOW + DAY
+    s.prefs.widgets = [one]
+    assert s.rest() <= 60
+    // Nothing to count down: the Mac can sleep.
+    s.prefs.widgets = [Widget { id: SPENT.clone() }, all]
+    assert s.rest() > 60
+}
+
+test "the widgets stand in line, whatever they show" {
+    let s = State.new(false)
+    s.now = NOW
+    for n in 1..10u64 {
+        if n <= 5 { s.seats[n - 1].here = true } else { s.seats.push(Seat { who: .Claude, id: "claude-$n", name: "Claude $n", here: true }) }
+        assert s.board().len() == n
+        assert s.widget_size(Widget { id: EVERY_TOOL.clone(), wide: true }).1 == SMALL
+        // The small one is as tall as its rows.
+        assert s.widget_size(Widget { id: EVERY_TOOL.clone() }).1 == (if n < 4 { 64.0 } else if n < 7 { 112.0 } else { SMALL })
+        assert s.can_widen(EVERY_TOOL) == (n < 7)
+    }
+    assert s.widget_size(Widget { id: SPENT.clone() }).1 == SMALL && s.widget_size(Widget { id: "claude" }) == (SMALL, SMALL)
+}
+
+test "what is wrong fits on a widget, and its size is a button" {
+    let seat = Seat { who: .Claude, id: "claude", name: "Claude", here: true }
+    assert seat.in_short(NOW, true) == "Relevé…"
+    seat.read_at = NOW
+    assert seat.in_short(NOW, true).is_empty()
+    seat.incident = "Elevated errors on Claude"
+    assert seat.in_short(NOW, true) == "Incident"
+    seat.trouble = .Busy
+    assert seat.in_short(NOW, true) == "En attente"
+    seat.trouble = .Refused(503)
+    assert seat.in_short(NOW, true) == "Erreur 503"
+    let s = State.new(false)
+    s.prefs.widgets = [Widget { id: "claude" }, Widget { id: "codex" }]
+    let cmds = ui.Cmds<Msg>.new()
+    on(mut s, .Widen("claude"), mut cmds)
+    assert s.prefs.widgets[0].wide && !s.prefs.widgets[1].wide && s.todo.save
+}
+
+test "a widget with nothing to show any more is not forgotten when the screen changes" {
+    let s = State.new(false)
+    s.prefs.widgets = [Widget { id: "claude" }]
+    s.pinned.insert("claude", "what it shows")
+    s.redraw_widgets()
+    assert s.pinned.len() == 1 && (s.pinned.get("claude") ?? "gone").is_empty()
+}
+
+test "the spending on the desktop is that of the tools you follow" {
+    let s = State.new(false)
+    s.now = NOW
+    for id in ["claude", "codex"] { s.seats[s.seat(id) ?? 0].here = true }
+    s.spend.names = ["a", "b"]
+    s.spend.cells = [Cell { who: .Claude, day: s.today(), model: 0, place: 1, cost: 2.0 }, Cell { who: .Codex, day: s.today() - 29, model: 0, place: 1, cost: 5.0 }]
+    let (days, all) = s.spent_days()
+    assert all == 7.0 && days[29] == 2.0 && days[0] == 5.0
+    s.seats[s.seat("codex") ?? 0].follow = .Off
+    assert s.spent_days().1 == 2.0
+}

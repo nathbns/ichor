@@ -18,6 +18,13 @@ fn Sheet.put(mut a: Sheet, x: u64, y: u64, c: u8, m: Matter) {
 
 fn Sheet.is_free(a: Sheet, x: u64, y: u64) -> bool { x < a.wide && y < a.high && a.marks[y * a.wide + x] == 32 }
 
+/// `wide` columns of it.
+fn Sheet.part(a: Sheet, from: u64, wide: u64) -> Sheet {
+    let out = Sheet.new(wide, a.high)
+    for y in 0..a.high { for x in 0..wide { out.put(x, y, a.marks[y * a.wide + from + x], a.made[y * a.wide + from + x]) } }
+    out
+}
+
 /// One line of it, for the tests.
 fn Sheet.line(a: Sheet, y: u64) -> str { std.text.from_utf8_lossy(a.marks[y * a.wide..(y + 1) * a.wide]) }
 
@@ -80,6 +87,13 @@ fn chart_sheet(all: Vec<f64>, chosen: u64, each: u64, rows: u64, rise: f64) -> S
     a
 }
 
+/// The light that comes through a column, as in the vials.
+fn Look.behind(look: Look, lit: bool) -> ui.Gradient {
+    let hue = if look.dark { look.full.deep } else { look.full.top }
+    let alpha: f32 = if !lit { 0.5 } else if look.dark { 0.85 } else { 1.0 }
+    ui.Gradient { from: hue.with_alpha(alpha), to: hue.with_alpha(alpha * 0.8), vertical: true }
+}
+
 /// The column under the mouse, in a chart drawn by `chart` in this place.
 fn chart_here(mut v: ui.View<Msg>, n: u64) -> Option<u64> {
     let rail = v.scope_id().child("chart").child("bars")
@@ -106,13 +120,11 @@ fn chart(mut v: ui.View<Msg>, all: Vec<f64>, names: Vec<str>, lit: u64, high: f3
                 v.stack_at("day", i, ui.Box { w: .Fixed(step * each.to_f32()), h: .Fill }) { mut v =>
                     let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, TEXT) })
                     v.button_box("action", names[i], .Fill, .Fill, st, .Go(page))
-                    // The light that comes through it, as in the vials.
                     if all[i] > 0.0 {
                         let tall = (all[i] / most * rise).to_f32() * line * rows.to_f32()
-                        let alpha: f32 = if i == lit { 0.85 } else { 0.5 }
                         v.col("behind", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: gap } }) { mut v =>
                             v.decorative()
-                            v.rect("light", ui.Box { w: .Fill, h: .Fixed(tall), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: look.full.deep.with_alpha(alpha), to: look.full.deep.with_alpha(alpha * 0.8), vertical: true }) }) })
+                            v.rect("light", ui.Box { w: .Fill, h: .Fixed(tall), style: v.style(ui.Style { gradient: .Some(look.behind(i == lit)) }) })
                         }
                     }
                 }

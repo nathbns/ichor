@@ -64,11 +64,13 @@ pub enum Page {
     /// Signing in to a new account, or to the one of a seat.
     Join(Who)
     Again(u64)
+    /// What to put on the desktop.
+    Widgets
 }
 
 /// A setting with more than two answers, asked with a menu of macOS.
 @derive(Copy, Eq)
-pub enum Ask { Bar, Beside, Tint, Every, Low, Keys, Seat(u64), Option(u64) }
+pub enum Ask { Bar, Beside, Limit, Tint, Every, Low, Keys, Seat(u64), Option(u64) }
 
 /// A setting that is on or off.
 @derive(Copy, Eq)
@@ -89,6 +91,8 @@ pub struct Todo {
     pub leave: bool = false
     pub link: bool = false
     pub visit: str = ""
+    /// What to put on the desktop, or to take away from it.
+    pub pin: str = ""
 }
 
 pub struct State {
@@ -110,6 +114,8 @@ pub struct State {
     pub spend: Spend = Spend {}
     pub spend_asked: u64 = 0
     pub spend_at: i64 = 0
+    /// Whether the journals were read once, even if there is nothing in them.
+    pub spend_read: bool = false
     pub newer: Newer = Newer {}
     pub open: bool = false
     /// When it opened last, for how often to ask.
@@ -144,6 +150,8 @@ pub struct State {
     /// When the liquid last changed colour while you were choosing one, 0 once that is saved.
     pub tinted: i64 = 0
     pub todo: Todo = Todo {}
+    /// What each widget shows, to draw it again only when that changes.
+    pub pinned: Map<str, str> = Map.new()
 }
 
 pub const RANGES: [i64; 4] = [7, 30, 90, 365]
@@ -151,7 +159,7 @@ pub const RANGES: [i64; 4] = [7, 30, 90, 365]
 @derive(Eq)
 pub enum Msg {
     Close, Back, Go(Page), Refresh, Show(u64), Step(i64), Range(u64), Change(Flip), Menu(Ask), Follow(u64)
-    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Name(str), Keep, SignIn, Link, Look, Update, Quit, Tick, Flow
+    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Name(str), Pin(str), Widen(str), Keep, SignIn, Link, Look, Update, Quit, Tick, Flow
 }
 
 pub fn State.new(fr: bool) -> State {
@@ -220,13 +228,19 @@ pub fn State.waits(s: State) -> bool {
     false
 }
 
+/// What is left of a tool, in one number. -1 when nobody knows.
+pub fn State.left_of(s: State, i: u64) -> f64 {
+    let r = s.seats[i].reading
+    if r.main(s.now, s.prefs.by_lowest) is .Some(k) { r.limits[k].left(s.now) } else { -1.0 }
+}
+
 /// The tool one icon speaks of: the chosen one, or the one with the least left.
 pub fn State.on_icon(s: State) -> Option<u64> {
     if s.seat(s.prefs.bar) is .Some(i) { if s.seats[i].followed() { return .Some(i) } }
     let best: Option<u64> = .None
     let least: f64 = 101.0
     for i in s.board() {
-        let left = s.seats[i].reading.lowest(s.now)
+        let left = s.left_of(i)
         if s.seats[i].read_at > 0 && left >= 0.0 && left < least {
             least = left
             best = .Some(i)
@@ -246,16 +260,15 @@ pub fn State.tip(s: State, i: u64) -> str {
 /// What is written in the icon.
 pub fn State.beside(s: State, i: u64) -> str {
     let r = s.seats[i].reading
-    let lowest = r.lowest(s.now)
-    if s.prefs.beside == .Nothing || lowest < 0.0 { return "" }
-    if s.prefs.beside == .Time {
-        for l in r.limits { if l.left(s.now) == lowest && l.resets > s.now { return briefly(l.resets - s.now, s.fr) } }
-    }
-    "${whole(lowest)}"
+    let .Some(k) = r.main(s.now, s.prefs.by_lowest) else { return "" }
+    let l = r.limits[k]
+    if s.prefs.beside == .Nothing { return "" }
+    if s.prefs.beside == .Time && l.resets > s.now { return briefly(l.resets - s.now, s.fr) }
+    "${whole(l.left(s.now))}"
 }
 
 fn State.page_before(s: State) -> Page {
-    match s.page { .Add => .Settings, .Form(_) => .Add, .Join(_) => if s.board().is_empty() { .Board } else { .Add }, .Again(_) | .Board | .Vial(_) | .Spend | .Settings => .Board }
+    match s.page { .Add | .Widgets => .Settings, .Form(_) => .Add, .Join(_) => if s.board().is_empty() { .Board } else { .Add }, .Again(_) | .Board | .Vial(_) | .Spend | .Settings => .Board }
 }
 
 pub fn on_page(mut s: State, p: Page) {
@@ -322,6 +335,11 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .Search(t) => s.search = t
         .Type { at, text } => if at < s.typed.len() { s.typed[at].value = text }
         .Name(t) => s.called = t
+        .Pin(id) => s.todo.pin = id
+        .Widen(id) => {
+            for i in 0..s.prefs.widgets.len() { if s.prefs.widgets[i].id == id { s.prefs.widgets[i].wide = !s.prefs.widgets[i].wide } }
+            s.todo.save = true
+        }
         .Keep => s.todo.keep = true
         .SignIn => s.todo.join = true
         .Link => s.todo.link = true

@@ -16,6 +16,7 @@ Click a vial, and a curve shows how it went down and where your pace leads.
 - **One sentence** that says if it will last, and if not, when it runs out.
 - **A page for each limit** (click a vial): the curve since the last reset, and where your pace leads.
 - **What you spent** with Claude Code and Codex, at API prices, by day, month, model and folder.
+- **Widgets** on your desktop: one tool, all of them, or what you spent. Turn them on in the settings, small or large, and drag them where you like.
 - **Outages** of Claude, OpenAI, GitHub Copilot and Cursor.
 - **Alerts** when little is left, when a limit resets, and when a week ends soon with much of it unused. They can also run a program of yours (`hook`).
 - **Several accounts** of Claude and Codex, side by side. Add one in two clicks: your browser opens, you sign in, and it is there.

@@ -6,10 +6,11 @@
 #import <Carbon/Carbon.h>
 #import <ServiceManagement/ServiceManagement.h>
 #include "icon.h"
+#include "widgets.h"
 #include <sqlite3.h>
 #include <stdint.h>
 
-enum { EV_NONE, EV_ICON, EV_OUTSIDE, EV_REFRESH, EV_SETTINGS, EV_QUIT, EV_WOKE, EV_REPLY, EV_LOOK, EV_OPEN, EV_COLOUR };
+enum { EV_NONE, EV_ICON, EV_OUTSIDE, EV_REFRESH, EV_SETTINGS, EV_QUIT, EV_WOKE, EV_REPLY, EV_LOOK, EV_OPEN, EV_COLOUR, EV_WIDGET };
 
 #define BODY_MAX (16u << 20)
 #define ICONS 8
@@ -38,6 +39,8 @@ static void push(uint32_t kind) {
     if (g_count < 64) g_events[(g_first + g_count++) % 64] = kind;
     wake();
 }
+
+void ichor_widget_event(void) { push(EV_WIDGET); }
 
 uint32_t ichor_next_event(void) {
     if (g_count == 0) return EV_NONE;

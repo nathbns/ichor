@@ -24,12 +24,12 @@ fn paint(tint: u32) needs { mac.Sys } {
 /// One icon for the tool that matters, or one each.
 fn show_icons(s: State) needs { mac.Sys } {
     let shown: Vec<u64> = []
-    if s.prefs.bar == "each" { for i in s.board() { if shown.len() < 8 && s.seats[i].reading.lowest(s.now) >= 0.0 { shown.push(i) } } }
+    if s.prefs.bar == "each" { for i in s.board() { if shown.len() < 8 && s.left_of(i) >= 0.0 { shown.push(i) } } }
     else if s.on_icon() is .Some(i) { shown.push(i) }
     mac.Sys.icons(shown.len().to_u32())
     if shown.is_empty() { mac.Sys.icon(0, -1.0, [], std.bytes.of_str("Ichor")) }
     for k in 0..shown.len() {
-        mac.Sys.icon(k.to_u32(), (s.seats[shown[k]].reading.lowest(s.now) / 100.0).to_f32(), std.bytes.of_str(s.beside(shown[k])), std.bytes.of_str(s.tip(shown[k])))
+        mac.Sys.icon(k.to_u32(), (s.left_of(shown[k]) / 100.0).to_f32(), std.bytes.of_str(s.beside(shown[k])), std.bytes.of_str(s.tip(shown[k])))
     }
 }
 
@@ -47,7 +47,7 @@ fn open_at(mut s: State, page: Page) needs { mac.Sys } {
         // Each icon opens its own tool.
         let k = mac.Sys.clicked().to_u64()
         let n: u64 = 0
-        for i in s.board() { if s.seats[i].reading.lowest(s.now) >= 0.0 { if n == k { s.shown = i }; n += 1 } }
+        for i in s.board() { if s.left_of(i) >= 0.0 { if n == k { s.shown = i }; n += 1 } }
     }
     s.open = true
     s.risen = false
@@ -108,7 +108,7 @@ fn events(mut s: State) -> bool needs { Reach } {
         } else if e == mac.EV_OPEN { look_at_mac(mut s); open_at(mut s, s.join_page()) } else if e == mac.EV_SETTINGS { open_at(mut s, .Settings) }
         else if e == mac.EV_OUTSIDE { s.open = false; s.newer.just = false } else if e == mac.EV_REFRESH { round(mut s, .Asked) }
         else if e == mac.EV_COLOUR { s.prefs.liquid = hex(mac.Sys.picked_colour()); s.tinted = s.now }
-        else if e == mac.EV_WOKE { round(mut s, .Opened) } else if e == mac.EV_LOOK { look_around(mut s) }
+        else if e == mac.EV_WOKE { round(mut s, .Opened) } else if e == mac.EV_LOOK { look_around(mut s); s.redraw_widgets() } else if e == mac.EV_WIDGET { hear_widget(mut s) }
         if s.open && (e == mac.EV_ICON || e == mac.EV_OPEN) { round(mut s, .Opened) }
     }
 }
@@ -143,6 +143,10 @@ fn answer(mut s: State, a: Ask) needs { Reach } {
                 if all[i] == was { now = i.to_i64() }
             }
             s.prefs.beside = if choose(lines, now) is .Some(n) { all[n] } else { was }
+        }
+        .Limit => {
+            lines = [pick(fr, "La session", "The session"), pick(fr, "La plus basse", "The lowest")]
+            if choose(lines, if s.prefs.by_lowest { 1 } else { 0 }) is .Some(n) { s.prefs.by_lowest = n == 1 }
         }
         .Tint => {
             for t in TINTS { lines.push(pick(fr, t.fr, t.en)) }
@@ -257,6 +261,7 @@ fn chores(mut s: State) -> bool needs { Reach } {
     if t.ask is .Some(a) { answer(mut s, a) }
     if t.keep { keep(mut s) }
     if t.leave { forget_sign_in() }
+    if !t.pin.is_empty() { pin(mut s, t.pin) }
     if t.join {
         if s.page is .Join(who) { sign_in(mut s, who, new_account(s, who, s.called)) }
         if s.page is .Again(i) { sign_in(mut s, s.seats[i].who, s.seats[i].id.clone()) }
@@ -300,7 +305,8 @@ fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host }
     defer r.close()
     r.set_quit_policy(.Explicit)
     let own = resources()
-    for (face, style) in FACES { r.font(face, face_file(if own.is_empty() { "./fonts" } else { "$own/fonts" }, style)) }
+    let fonts = if own.is_empty() { "./fonts" } else { "$own/fonts" }
+    for (face, style) in FACES { r.font(face, face_file(fonts, style)) }
     if updated {
         // The menu bar takes a moment to give the icon its place.
         mac.Sys.wait(600)
@@ -327,6 +333,7 @@ fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host }
         round(mut s, .Due)
         if collect(mut s) { warn(mut s); s.stirred = true }
         show_icons(s)
+        show_widgets(mut s, fonts)
         if s.open != was_open {
             was_open = s.open
             mac.Sys.highlight(if s.open { 1 } else { 0 })

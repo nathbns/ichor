@@ -37,6 +37,7 @@ fn sample(fr: bool, dark: bool) -> State needs { std.sys.Fs } {
         Limit { span: .Month, about: "MCP", used: 44.0, resets: soon + 12 * DAY, long: 30 * DAY }
     ], [])
     s.fill("openrouter", "", [], [Note { name: "Balance", value: "$60.00" }, Note { name: "Used", value: "$40.00" }, Note { name: "Total added", value: "$100.00" }, Note { name: "Today", value: "$1.27" }])
+    s.spend_read = true
     s.spend.names = ["claude-opus-5-6", "claude-haiku-5-5", "claude-sonnet-5-6", "/Users/me/atlas", "/Users/me/notes", "/Users/me/website"]
     let x: u64 = 7
     for d in 0..200u64 {
@@ -72,12 +73,36 @@ fn shot(s: State, name: str) needs { ui.WindowHost, std.sys.Stdio } {
     sh.close()
 }
 
+/// A widget, alone.
+fn widget_shot(s: State, id: str, wide: bool, name: str) needs { ui.WindowHost, std.sys.Stdio } {
+    let w = Widget { id: id.clone(), wide }
+    let (across, high) = s.widget_size(w)
+    let sh = ui.Window.open(across, high, "Ichor", if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, ui.SurfaceMode.Headless {})
+    for (face, style) in FACES { let _ = sh.font(face, face_file("./fonts", style), 0) }
+    let scene = ui.Scene.open<Msg>(1024, across, high)
+    let kind = scene.step_host_with(s, mut sh) { s, mut v => draw_widget(mut v, w, s) }
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    let ok = sh.screenshot("out/shots/$name.png")
+    std.sys.Stdio.eprintln(if ok { "$name" } else { "$name failed" })
+    scene.close()
+    sh.close()
+}
+
 pub fn draw_all() -> u8 needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
     std.sys.Fs.make_dir_all("out/shots") catch { std.sys.IoError { .. } => return 1 }
     for dark in [true, false] {
         let s = sample(!dark, dark)
         let tail: str = if dark { "dark" } else { "light" }
         shot(s, "board-$tail")
+        widget_shot(s, EVERY_TOOL, false, "widget-all-$tail")
+        widget_shot(s, SPENT, false, "widget-spending-$tail")
+        for one in ["claude", "codex", "zai", "openrouter", "copilot"] {
+            widget_shot(s, one, false, "widget-$one-$tail")
+            widget_shot(s, one, true, "widget-$one-wide-$tail")
+        }
+        s.prefs.widgets = [Widget { id: EVERY_TOOL.clone() }, Widget { id: "claude" }]
+        s.page = .Widgets
+        shot(s, "widgets-$tail")
         s.page = .Vial(1)
         shot(s, "vial-$tail")
         s.page = .Spend

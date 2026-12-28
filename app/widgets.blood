@@ -1,0 +1,511 @@
+/// Widgets of our own, on the desktop: one tool, all of them, or what was spent. macOS keeps its own for the apps that
+/// Apple signed. They are pictures, drawn again only when what they say changes: they are there all day.
+namespace ichor
+
+/// The two that are not about one tool. Any other is the id of a tool.
+const EVERY_TOOL: str = "all"
+const SPENT: str = "spending"
+
+const SMALL: f32 = 164.0
+/// Between two of them, and around them all.
+const APART: f32 = 12.0
+const SHORE: f32 = 20.0
+
+pub struct Widget {
+    pub id: str
+    /// The large one: twice as wide for a tool, and a vial each for all of them.
+    pub wide: bool = false
+    /// Its left and its top on the screen, which counts from the bottom.
+    pub x: i64 = 0
+    pub top: i64 = 0
+}
+
+/// "claude small 20 900".
+pub fn Widget.parse(s: str) -> Option<Widget> {
+    let p = s.split(" ")
+    if p.len() != 4 || p[0].is_empty() { return .None }
+    let x: Option<i64> = (try std.num.parse_i64(p[2])).ok()
+    let top: Option<i64> = (try std.num.parse_i64(p[3])).ok()
+    if x is .Some(a) { if top is .Some(b) { return .Some(Widget { id: p[0].clone(), wide: p[1] == "wide", x: a, top: b }) } }
+    .None
+}
+
+pub fn State.is_pinned(s: State, id: str) -> bool { s.prefs.has_widget(id) }
+
+/// Those there is something to show for, in `prefs.widgets`. One of a tool you stopped following comes back with it.
+pub fn State.on_desktop(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.prefs.widgets.len() {
+        let id = s.prefs.widgets[i].id
+        let shown = if id == EVERY_TOOL { !s.board().is_empty() } else if id == SPENT { s.prefs.costs } else if s.seat(id) is .Some(k) { s.seats[k].followed() } else { false }
+        if shown { out.push(i) }
+    }
+    out
+}
+
+fn rows_of(n: u64) -> u64 { (std.num.max<u64>(n, 1) + columns(n) - 1) / columns(n) }
+
+/// Whether all the tools are as tall as the other widgets: three rows are, fewer only when it is large.
+fn is_tall(large: bool, rows: u64) -> bool { rows == 3 || large && rows < 3 }
+
+/// They all have the same height, to stand in line, but for all the tools when it is small, or when there are more than nine.
+pub fn State.widget_size(s: State, w: Widget) -> (f32, f32) {
+    if w.id == EVERY_TOOL {
+        let n = s.board().len()
+        let rows = rows_of(n)
+        return (if n < 2 { SMALL } else { WIDE }, if is_tall(w.wide, rows) { SMALL } else { 20.0 + rows.to_f32() * TILE_H + (rows - 1).to_f32() * TILE_GAP })
+    }
+    (if w.id == SPENT || (w.wide && s.can_widen(w.id)) { WIDE } else { SMALL }, SMALL)
+}
+
+/// A tool needs two limits or more: one vial would leave half of it empty.
+fn State.can_widen(s: State, id: str) -> bool {
+    if id == EVERY_TOOL { return rows_of(s.board().len()) < 3 }
+    if s.seat(id) is .Some(i) { s.seats[i].reading.limits.len() > 1 } else { false }
+}
+
+/// The first free place from the top left of the screen: `x`, its bottom, its width and its height.
+pub fn State.free_place(s: State, w: Widget, screen: (f32, f32, f32, f32)) -> (i64, i64) {
+    let (left, bottom, across, high) = screen
+    let (wide, tall) = s.widget_size(w)
+    let step = (SMALL + APART) / 2.0
+    let y = bottom + high - SHORE
+    while y - tall > bottom {
+        let x = left + SHORE
+        while x + wide < left + across {
+            let free = true
+            for o in s.prefs.widgets {
+                if o.id == w.id { continue }
+                let (ow, oh) = s.widget_size(o)
+                let (ox, oy) = (o.x.to_f32(), o.top.to_f32())
+                if x < ox + ow + APART && ox < x + wide + APART && y > oy - oh - APART && oy > y - tall - APART { free = false }
+            }
+            if free { return (x.to_i64(), y.to_i64()) }
+            x += step
+        }
+        y -= step
+    }
+    ((left + SHORE).to_i64(), (bottom + high - SHORE).to_i64())
+}
+
+// --- What they show -----------------------------------------------------------------------------
+
+fn back_in(l: Limit, now: i64, fr: bool) -> str { if l.resets > now { lasting(l.resets - now, fr) } else { "" } }
+
+/// Whether it speaks of this tool.
+fn Widget.covers(w: Widget, seat: Seat) -> bool { if w.id == EVERY_TOOL { seat.followed() } else { seat.id == w.id } }
+
+/// Whether it says when a limit starts again.
+fn State.tells_time(s: State, w: Widget) -> bool { w.id != SPENT && (w.id != EVERY_TOOL || w.wide && s.board().len() < 4) }
+
+/// Whether one of them counts minutes. Days and hours can wait.
+pub fn State.counts_minutes(s: State) -> bool {
+    for i in s.on_desktop() {
+        let w = s.prefs.widgets[i]
+        if !s.tells_time(w) { continue }
+        for seat in s.seats {
+            if !w.covers(seat) { continue }
+            for l in seat.reading.limits { if l.resets > s.now && l.resets - s.now < DAY { return true } }
+        }
+    }
+    false
+}
+
+/// Everything it says, for a screen reader and to know when to draw it again.
+pub fn State.widget_words(s: State, w: Widget) -> str {
+    if w.id == SPENT {
+        if !s.spend_read { return s.spent_over() }
+        let (days, all) = s.spent_days()
+        return "${pick(s.fr, "Dépense sur 30 jours", "Spent in 30 days")}, ${money(all, s.fr)}, ${pick(s.fr, "aujourd’hui", "today")} ${money(days[29], s.fr)}"
+    }
+    let out: str = ""
+    for i in 0..s.seats.len() {
+        let seat = s.seats[i]
+        if !w.covers(seat) { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push("${seat.name}, ${seat.says(s.now, s.fr)}")
+        for k in 0..seat.reading.limits.len() {
+            let l = seat.reading.limits[k]
+            out.push(", ${seat.reading.caption(k, s.fr)} ${percent(l.left(s.now), s.fr)}")
+            if s.tells_time(w) { out.push(" ${back_in(l, s.now, s.fr)}") }
+        }
+        for n in seat.reading.notes { out.push(", ${n.name} ${n.value}") }
+        if !seat.incident.is_empty() { out.push(", ${seat.incident}") }
+    }
+    out
+}
+
+/// What is wrong with it, in two words at most. The panel says the rest.
+fn Seat.in_short(seat: Seat, now: i64, fr: bool) -> str {
+    match seat.trouble {
+        .None => {
+            if seat.read_at > 0 { return if seat.incident.is_empty() { "" } else { "Incident" } }
+            if seat.here || seat.asked != 0 { pick(fr, "Relevé…", "Reading…") } else { seat.says(now, fr) }
+        }
+        .Busy => pick(fr, "En attente", "Waiting")
+        .Refused(n) => pick(fr, "Erreur $n", "Error $n")
+        .Strange => pick(fr, "Illisible", "Unreadable")
+        _ => seat.says(now, fr)
+    }
+}
+
+fn State.follows(s: State, who: Who) -> bool {
+    for seat in s.seats { if seat.who == who && seat.followed() { return true } }
+    false
+}
+
+/// Thirty days of Claude Code and Codex, those you follow, and their sum.
+fn State.spent_days(s: State) -> (Vec<f64>, f64) {
+    let from = s.today() - 29
+    let (a, b) = (s.spend.days(.Claude, from, 30), s.spend.days(.Codex, from, 30))
+    let (with_a, with_b) = (s.follows(.Claude), s.follows(.Codex))
+    let out: Vec<f64> = []
+    let all: f64 = 0.0
+    for i in 0..30u64 {
+        let day = (if with_a { a[i].cost } else { 0.0 }) + (if with_b { b[i].cost } else { 0.0 })
+        out.push(day)
+        all += day
+    }
+    (out, all)
+}
+
+fn draw_widget(mut v: ui.View<Msg>, w: Widget, s: State) {
+    let look = Look.of(s.dark, tint_of(s.prefs.liquid))
+    let tint = if s.dark { ui.Color.from_rgb(0x0c1211, 0.72) } else { ui.Color.from_rgb(0xffffff, 0.72) }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(tint) }) }) { mut v =>
+        if w.id == EVERY_TOOL { every_tool(mut v, w.wide, s, look) } else if w.id == SPENT { spending_widget(mut v, s, look) } else if s.seat(w.id) is .Some(i) {
+            if w.wide && s.can_widen(w.id) { wide_tool(mut v, s.seats[i], s, look) } else { small_tool(mut v, s.seats[i], s, look) }
+        }
+    }
+}
+
+/// The room there is: its width, how many characters across the vial is and how large they are, and the size of the number.
+@derive(Copy)
+struct Room { wide: f32, across: u64, size: f32, number: f32 }
+
+/// A number is never cut: it gets smaller. The sign after it is half as tall, as it is always the same.
+fn big_number(mut v: ui.View<Msg>, s: str, size: f32, wide: f32, look: Look) {
+    let sign = if s.ends_with("%") { "%" } else if s.ends_with("$$") { "$$" } else { "" }
+    let digits = if sign.is_empty() { s.clone() } else { s.replace(sign, "").replace("\u{a0}", " ").trim().clone() }
+    let small = size
+    while small > 11.0 && v.measure_text(digits, ui.Font.sized(small, STRONG)) + (if sign.is_empty() { 0.0 } else { small * 0.4 }) > wide { small -= 0.5 }
+    v.row("number", ui.Box { h: .Hug, align: .Baseline, gap: std.num.max<f32>(small * 0.1, 2.0) }) { mut v =>
+        v.text("digits", digits, ink(mut v, small, STRONG, look.ink))
+        if !sign.is_empty() { v.text("sign", sign, ink(mut v, std.num.max<f32>(small * 0.52, 11.0), MEDIUM, look.soft)) }
+    }
+}
+
+/// Something that is wrong, after a dot when there is a number over it.
+fn trouble(mut v: ui.View<Msg>, word: str, dotted: bool, wide: f32, look: Look) {
+    v.row("trouble", ui.Box { h: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+        if dotted { dot(mut v, "dot", 6.0, look.alarm) }
+        line(mut v, "word", word, 12.0, TEXT, if dotted { wide - 11.0 } else { wide }, look.soft)
+    }
+}
+
+/// A vial, or a coin, and beside it a name, a number and one line: what is wrong, or when the limit starts again.
+fn vial_words(mut v: ui.View<Msg>, key: str, seat: Seat, k: Option<u64>, title: str, of: str, short: str, room: Room, s: State, look: Look) {
+    let step = v.measure_text("MMMMMMMMMM", ui.Font.sized(room.size, ART)) / 10.0
+    let glass = step * (room.across + 3).to_f32()
+    let wide = room.wide - glass - 4.0
+    v.row(key, ui.Box { w: .Fixed(room.wide), h: .Fill, align: .Center }) { mut v =>
+        v.row("glass", ui.Box { w: .Fixed(glass), h: .Hug, align: .Center, justify: if has_big(seat) { .Center } else { .Start } }) { mut v =>
+            let left = if k is .Some(n) { seat.reading.limits[n].left(s.now) } else { 0.0 }
+            if has_big(seat) { coin(mut v, 30.0, look) } else { vial(mut v, Vial { wide: room.across, high: 22, size: room.size, left, even: -1.0 }, s, look) }
+        }
+        v.spacer("gap", .Fixed(3.0), .Fill)
+        v.col("words", ui.Box { w: .Fixed(wide), h: .Hug, gap: 1.0 }) { mut v =>
+            line(mut v, "title", title, 12.5, MEDIUM, wide, look.soft)
+            if k is .Some(n) { big_number(mut v, percent(seat.reading.limits[n].left(s.now), s.fr), room.number, wide, look) } else if has_big(seat) { big_number(mut v, seat.reading.notes[0].value, room.number, wide, look) }
+            if !short.is_empty() { trouble(mut v, short, seat.read_at > 0, wide, look) } else if k is .Some(n) { time_left(mut v, of, back_in(seat.reading.limits[n], s.now, s.fr), wide, look) }
+        }
+    }
+}
+
+/// Which limit and how long it lasts, then less of it when there is no room.
+fn time_left(mut v: ui.View<Msg>, of: str, time: str, wide: f32, look: Look) {
+    let told: str = ""
+    for one in ["$of $time", "$of ${time.split(" ")[0]}", of.clone()] {
+        told = one.trim().clone()
+        if v.measure_text(told, ui.Font.sized(12.0, TEXT)) <= wide { break }
+    }
+    if !told.is_empty() { v.text("time", told, ink(mut v, 12.0, TEXT, look.soft)) }
+}
+
+/// Only the end of the name of an account when there is no room for all of it.
+fn short_name(mut v: ui.View<Msg>, seat: Seat, wide: f32) -> str {
+    let label = label_of(seat.who, seat.id)
+    if label.is_empty() || v.measure_text(seat.name, ui.Font.sized(12.5, MEDIUM)) <= wide { seat.name.clone() } else { label }
+}
+
+/// A tool and the limit that matters. Nothing says that it is the session, as it nearly always is.
+fn one_tool(mut v: ui.View<Msg>, key: str, seat: Seat, room: Room, s: State, look: Look) {
+    let k = seat.reading.main(s.now, s.prefs.by_lowest)
+    let of: str = ""
+    if k is .Some(n) { if seat.reading.limits[n].span != .Session { of = seat.reading.caption(n, s.fr) } }
+    let name = short_name(mut v, seat, room.wide / 2.0 - 2.0)
+    vial_words(mut v, key, seat, k, name, of, seat.in_short(s.now, s.fr), room, s, look)
+}
+
+fn small_tool(mut v: ui.View<Msg>, seat: Seat, s: State, look: Look) {
+    if has_big(seat) { money_tool(mut v, seat, s, look); return }
+    v.row("in", ui.Box { h: .Fill, pad: ui.Insets { left: 4.0 } }) { mut v => one_tool(mut v, "one", seat, Room { wide: SMALL - 10.0, across: 13, size: 6.3, number: 40.0 }, s, look) }
+}
+
+fn wide_tool(mut v: ui.View<Msg>, seat: Seat, s: State, look: Look) {
+    let n = std.num.min<u64>(seat.reading.limits.len(), 3)
+    let says = seat.says(s.now, s.fr)
+    v.row("head", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets { left: PAD - 2.0, top: 6.0, right: PAD - 2.0 } }) { mut v =>
+        let told = if says.is_empty() { seat.incident.clone() } else { says }
+        let name = fit(mut v, seat.name, 13.5, STRONG, if told.is_empty() { 200.0 } else { 150.0 })
+        v.text("name", name, ink(mut v, 13.5, STRONG, look.ink))
+        v.space()
+        let rest = WIDE - PAD * 2.0 - 18.0 - v.measure_text(name, ui.Font.sized(13.5, STRONG))
+        if !told.is_empty() {
+            dot(mut v, "dot", 6.0, look.alarm)
+            v.text("told", fit(mut v, told, 12.0, TEXT, rest), ink(mut v, 12.0, TEXT, look.soft))
+        }
+    }
+    v.row("vials", ui.Box { h: .Fill, pad: ui.Insets { left: 6.0, right: 6.0, bottom: 6.0 } }) { mut v =>
+        let wide = (WIDE - 12.0) / n.to_f32()
+        let room = if n < 3 { Room { wide, across: 13, size: 5.4, number: 34.0 } } else { Room { wide, across: 11, size: 5.2, number: 26.0 } }
+        for k in 0..n { vial_words(mut v, "limit$k", seat, .Some(k), seat.reading.caption(k, s.fr), "", "", room, s, look) }
+    }
+}
+
+fn money_tool(mut v: ui.View<Msg>, seat: Seat, s: State, look: Look) {
+    let wide = SMALL - 32.0
+    let short = seat.in_short(s.now, s.fr)
+    v.col("in", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.xy(16.0, 16.0) }) { mut v =>
+        coin(mut v, 34.0, look)
+        v.spacer("air", .Fill, .Fill)
+        line(mut v, "name", short_name(mut v, seat, wide), 12.5, MEDIUM, wide, look.soft)
+        big_number(mut v, seat.reading.notes[0].value, 32.0, wide, look)
+        if !short.is_empty() { trouble(mut v, short, true, wide, look) }
+    }
+}
+
+/// Tiles in rows, or a vial each when it is large and there are three of them at most.
+fn every_tool(mut v: ui.View<Msg>, large: bool, s: State, look: Look) {
+    let all = s.board()
+    let n = all.len()
+    if large && n == 1 { small_tool(mut v, s.seats[all[0]], s, look); return }
+    if large && n < 4 {
+        v.row("vials", ui.Box { h: .Fill, pad: ui.Insets { left: 6.0, right: 6.0 } }) { mut v =>
+            let wide = (WIDE - 12.0) / n.to_f32()
+            let room = if n == 2 { Room { wide, across: 13, size: 6.3, number: 40.0 } } else { Room { wide, across: 11, size: 5.6, number: 26.0 } }
+            for k in 0..n { one_tool(mut v, "tool$k", s.seats[all[k]], room, s, look) }
+        }
+        return
+    }
+    let (across, rows) = (if n == 1 { 1 } else { columns(n) }, rows_of(n))
+    let wide = ((if n == 1 { SMALL } else { WIDE }) - 20.0 - TILE_GAP * (across - 1).to_f32()) / across.to_f32()
+    let high = if !is_tall(large, rows) { TILE_H } else { (SMALL - 20.0 - TILE_GAP * (rows - 1).to_f32()) / rows.to_f32() }
+    v.col("tiles", ui.Box { h: .Fill, gap: TILE_GAP, pad: ui.Insets.xy(10.0, 10.0) }) { mut v =>
+        for r in 0..rows {
+            v.row_at("line", r, ui.Box { h: .Fixed(high), gap: TILE_GAP }) { mut v =>
+                for k in r * across..std.num.min<u64>((r + 1) * across, n) { desk_tile(mut v, "tool$k", s.seats[all[k]], s.left_of(all[k]), wide, large && rows < 3, s, look) }
+            }
+        }
+    }
+}
+
+/// `large` when there are two rows of them.
+fn desk_tile(mut v: ui.View<Msg>, key: str, seat: Seat, left: f64, wide: f32, large: bool, s: State, look: Look) {
+    let known = seat.read_at > 0 && left >= 0.0
+    let value = if known { percent(left, s.fr) } else if has_big(seat) { seat.reading.notes[0].value.clone() } else if seat.trouble != .None { "!" } else { "…" }
+    let k: f32 = if !large { TILE_VIAL } else if wide > 120.0 { 1.8 } else { 1.5 }
+    let room = wide - 12.0 - 17.0 * k - 7.0
+    let bad = seat.read_at > 0 && !seat.in_short(s.now, s.fr).is_empty()
+    v.row(key, ui.Box { w: .Fixed(wide), h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        if has_big(seat) { coin(mut v, 17.0 * k, look) } else { small_vial(mut v, if known { left } else { 0.0 }, k, look) }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            line(mut v, "name", short_name(mut v, seat, room), if large { 12.0 } else { 11.5 }, TEXT, room, look.soft)
+            v.row("under", ui.Box { h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                big_number(mut v, value, if large { 24.0 } else { 16.5 }, if bad { room - 11.0 } else { room }, look)
+                if bad { dot(mut v, "dot", 6.0, look.alarm) }
+            }
+        }
+    }
+}
+
+/// What the sum covers.
+fn State.spent_over(s: State) -> str { if s.spend_read { pick(s.fr, "30 jours", "30 days") } else { pick(s.fr, "Lecture…", "Reading…") } }
+
+fn spending_widget(mut v: ui.View<Msg>, s: State, look: Look) {
+    let (days, all) = s.spent_days()
+    v.row("head", ui.Box { h: .Fixed(76.0), pad: ui.Insets { left: PAD - 2.0, top: 14.0, right: PAD - 2.0 } }) { mut v =>
+        v.col("sum", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            big_number(mut v, if s.spend_read { money(all, s.fr) } else { "…" }, 30.0, 180.0, look)
+            v.text("what", s.spent_over(), ink(mut v, 12.0, TEXT, look.soft))
+        }
+        if s.spend_read {
+            v.col("today", ui.Box { w: .Hug, h: .Hug, gap: 1.0, align: .End, pad: ui.Insets { top: 16.0 } }) { mut v =>
+                v.text("cost", money(days[29], s.fr), ink(mut v, 14.0, STRONG, look.word()))
+                v.text("word", pick(s.fr, "aujourd’hui", "today"), ink(mut v, 12.0, TEXT, look.soft))
+            }
+        }
+    }
+    v.spacer("air", .Fill, .Fill)
+    month_bars(mut v, days, look)
+    v.spacer("shore", .Fill, .Fixed(16.0))
+}
+
+/// The chart of the panel, a day at a time to go exactly from one margin to the other.
+fn month_bars(mut v: ui.View<Msg>, days: Vec<f64>, look: Look) {
+    let (step, line) = cell(mut v, TINY)
+    let rows: u64 = 11
+    let sheet = chart_sheet(days, days.len() - 1, 3, rows, 1.0)
+    let most: f64 = 0.01
+    for day in days { most = std.num.max<f64>(most, day) }
+    let side = PAD - 2.0
+    let pitch = (WIDE - side * 2.0 - step * 2.0) / (days.len() - 1).to_f32()
+    v.stack("chart", ui.Box { h: .Fixed(line * rows.to_f32()), pad: ui.Insets { left: side } }) { mut v =>
+        for i in 0..days.len() {
+            v.row_at("day", i, ui.Box { h: .Fill, align: .End, pad: ui.Insets { left: pitch * i.to_f32() } }) { mut v =>
+                v.stack("bar", ui.Box { w: .Fixed(step * 2.0), h: .Fill }) { mut v =>
+                    v.col("behind", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                        let tall = std.num.max<f32>((days[i] / most).to_f32() * line * rows.to_f32(), 1.0)
+                        v.rect("light", ui.Box { w: .Fill, h: .Fixed(tall), style: v.style(ui.Style { gradient: .Some(look.behind(i + 1 == days.len())) }) })
+                    }
+                    sheet.part(i * 3, 2).show(mut v, "sheet", TINY, look.full, look)
+                }
+            }
+        }
+    }
+}
+
+// --- On the desktop -----------------------------------------------------------------------------
+
+/// Its picture, two pixels for a point: blue, green, red and alpha.
+fn paint_widget(s: State, w: Widget, fonts: str) -> Vec<u8> needs { ui.WindowHost } {
+    let (wide, high) = s.widget_size(w)
+    let sh = ui.Window.open(wide, high, "Ichor", if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, ui.SurfaceMode.Headless {})
+    for (face, style) in FACES { let _ = sh.font(face, face_file(fonts, style), 0) }
+    let scene = ui.Scene.open<Msg>(1024, wide, high)
+    let kind = scene.step_host_with(s, mut sh) { s, mut v => draw_widget(mut v, w, s) }
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    let out: Vec<u8> = Vec.filled(sh.pixel_size().byte_len(), 0u8)
+    let _ = sh.read_pixels(mut out)
+    scene.close()
+    sh.close()
+    out
+}
+
+/// The screen or its colours changed. They stay in `pinned`: one that has nothing to show any more has to go.
+fn State.redraw_widgets(mut s: State) {
+    for w in s.prefs.widgets { if s.pinned.lookup(w.id) is .Some(_) { s.pinned.insert(w.id.clone(), "") } }
+}
+
+/// Draws again the ones that say something else than before.
+fn show_widgets(mut s: State, fonts: str) needs { ui.WindowHost, mac.Sys } {
+    if s.prefs.widgets.is_empty() && s.pinned.is_empty() { return }
+    let ids: Vec<str> = []
+    // The liquid is still there, and full from the start.
+    let calm = std.mem.replace(mut s.calm, true)
+    for i in s.on_desktop() {
+        let w = s.prefs.widgets[i].clone()
+        ids.push(w.id.clone())
+        let words = s.widget_words(w)
+        let shows = "${w.wide} ${s.dark} ${s.fr} ${s.prefs.liquid} ${s.prefs.by_lowest} $words"
+        if (s.pinned.get(w.id) ?? "") == shows { continue }
+        let (wide, high) = s.widget_size(w)
+        let picture = paint_widget(s, w, fonts)
+        mac.Sys.widget(std.bytes.of_str(w.id), w.x.to_f32(), w.top.to_f32(), wide, high, if s.dark { 1 } else { 0 }, std.bytes.of_str(words), picture[0..picture.len()])
+        s.pinned.insert(w.id.clone(), shows)
+    }
+    s.calm = calm
+    if ids.len() != s.pinned.len() {
+        mac.Sys.keep_widgets(std.bytes.of_str(std.text.join(ids, "\n")))
+        let kept: Map<str, str> = Map.new()
+        for id in ids { kept.insert(id.clone(), (s.pinned.get(id) ?? "").clone()) }
+        s.pinned = move kept
+    }
+}
+
+/// Puts one on the desktop, or takes it away.
+fn pin(mut s: State, id: str) needs { Reach } {
+    if s.is_pinned(id) { s.prefs.widgets.retain { w => w.id != id } } else {
+        let at: [f32; 6] = [0.0; 6]
+        if mac.Sys.place(mut at) == 0 { return }
+        let w = Widget { id: id.clone() }
+        let (x, top) = s.free_place(w, (at[2], at[3], at[4], at[5]))
+        w.x = x
+        w.top = top
+        s.prefs.widgets.push(w)
+    }
+    save_prefs(s.prefs)
+}
+
+/// It was clicked, moved, or asked for its menu.
+fn hear_widget(mut s: State) needs { Reach } {
+    let out: Vec<u8> = Vec.filled(512, 0)
+    loop {
+        let n = mac.Sys.widget_said(mut out)
+        if n <= 0 { return }
+        let p = std.text.from_utf8_lossy(out[0..n.to_u64()]).split("\t")
+        if p.len() != 4 { continue }
+        let at: Option<u64> = .None
+        for i in 0..s.prefs.widgets.len() { if s.prefs.widgets[i].id == p[1] { at = .Some(i) } }
+        let .Some(i) = at else { continue }
+        let id = p[1].clone()
+        let opens = p[0] == "click"
+        if p[0] == "moved" {
+            s.prefs.widgets[i].x = (try std.num.parse_i64(p[2])).ok() ?? s.prefs.widgets[i].x
+            s.prefs.widgets[i].top = (try std.num.parse_i64(p[3])).ok() ?? s.prefs.widgets[i].top
+            save_prefs(s.prefs)
+        }
+        if p[0] == "menu" {
+            let lines: Vec<str> = [pick(s.fr, "Ouvrir Ichor", "Open Ichor"), "Widgets…", "-", pick(s.fr, "Retirer du bureau", "Remove from the desktop")]
+            let sizes = s.can_widen(id)
+            if sizes { for l in ["-", pick(s.fr, "Petit", "Small"), pick(s.fr, "Grand", "Large")] { lines.push(l.clone()) } }
+            let chosen = choose(lines, -1) ?? 99
+            if chosen == 0 { opens = true }
+            if chosen == 1 { open_at(mut s, .Widgets) }
+            if chosen == 3 { pin(mut s, id) }
+            if sizes && (chosen == 5 || chosen == 6) { s.prefs.widgets[i].wide = chosen == 6; save_prefs(s.prefs) }
+        }
+        if opens {
+            open_at(mut s, if id == SPENT { .Spend } else { .Board })
+            if s.seat(id) is .Some(k) { s.shown = k }
+            round(mut s, .Opened)
+        }
+    }
+}
+
+// --- Their page ---------------------------------------------------------------------------------
+
+fn widgets_height(s: State) -> f32 {
+    std.num.min<f32>(HEAD_H + 34.0 + (s.board().len() + (if s.prefs.costs { 2 } else { 1 })).to_f32() * ROW_H + 12.0, LONG_H)
+}
+
+fn widget_row(mut v: ui.View<Msg>, id: str, label: str, s: State, look: Look) {
+    let on = s.is_pinned(id)
+    let wide = false
+    for w in s.prefs.widgets { if w.id == id { wide = w.wide } }
+    let sizes = on && s.can_widen(id)
+    v.stack("widget $id", ui.Box { h: .Fixed(ROW_H), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let _ = touch(mut v, label, 8.0, false, look, .Pin(id.clone()))
+        v.describe_switch(on)
+        v.row("over", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(PAD - 8.0, 0.0) }) { mut v =>
+            v.text("label", fit(mut v, label, 13.0, TEXT, if sizes { 170.0 } else { 220.0 }), ink(mut v, 13.0, TEXT, look.ink))
+            v.decorative()
+            v.space()
+            if sizes { key_button(mut v, "size", if wide { pick(s.fr, "Grand", "Large") } else { pick(s.fr, "Petit", "Small") }, "$label, ${if wide { pick(s.fr, "réduire", "make it small") } else { pick(s.fr, "agrandir", "make it large") }}", look, .Widen(id.clone())) }
+            v.stack("knob", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0) }) { mut v =>
+                v.decorative()
+                knob(mut v, on, look)
+            }
+        }
+    }
+}
+
+fn widgets_page(mut v: ui.View<Msg>, s: State, look: Look) {
+    title_row(mut v, pick(s.fr, "Widgets du bureau", "Desktop widgets"), s, look)
+    v.scroll("body", ui.Box { h: .Fill, pad: ui.Insets { bottom: 12.0 } }) { mut v =>
+        widget_row(mut v, EVERY_TOOL, pick(s.fr, "Tous les outils", "Every tool"), s, look)
+        if s.prefs.costs { widget_row(mut v, SPENT, pick(s.fr, "Dépense", "Spending"), s, look) }
+        section(mut v, "one tool", pick(s.fr, "Un outil", "One tool"), look)
+        for i in s.board() { widget_row(mut v, s.seats[i].id, s.seats[i].name, s, look) }
+    }
+}
