@@ -114,6 +114,8 @@ pub struct State {
     pub spend: Spend = Spend {}
     pub spend_asked: u64 = 0
     pub spend_at: i64 = 0
+    /// Whether the journals were read once, even if there is nothing in them.
+    pub spend_read: bool = false
     pub newer: Newer = Newer {}
     pub open: bool = false
     /// When it opened last, for how often to ask.
@@ -157,7 +159,7 @@ pub const RANGES: [i64; 4] = [7, 30, 90, 365]
 @derive(Eq)
 pub enum Msg {
     Close, Back, Go(Page), Refresh, Show(u64), Step(i64), Range(u64), Change(Flip), Menu(Ask), Follow(u64)
-    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Name(str), Pin(str), Keep, SignIn, Link, Look, Update, Quit, Tick, Flow
+    Visit(str), Copy, Search(str), Type { at: u64, text: str }, Name(str), Pin(str), Widen(str), Keep, SignIn, Link, Look, Update, Quit, Tick, Flow
 }
 
 pub fn State.new(fr: bool) -> State {
@@ -334,6 +336,10 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .Type { at, text } => if at < s.typed.len() { s.typed[at].value = text }
         .Name(t) => s.called = t
         .Pin(id) => s.todo.pin = id
+        .Widen(id) => {
+            for i in 0..s.prefs.widgets.len() { if s.prefs.widgets[i].id == id { s.prefs.widgets[i].wide = !s.prefs.widgets[i].wide } }
+            s.todo.save = true
+        }
         .Keep => s.todo.keep = true
         .SignIn => s.todo.join = true
         .Link => s.todo.link = true

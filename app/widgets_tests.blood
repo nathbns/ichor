@@ -43,16 +43,65 @@ test "a widget says something else when a number or the time that is left change
     s.seats[0].read_at = NOW
     s.seats[0].reading.limits = [Limit { span: .Session, used: 38.0, resets: NOW + 9240, long: 5 * HOUR }, Limit { span: .Week, used: 10.0, resets: NOW + 3 * DAY, long: WEEK }]
     let one = Widget { id: "claude" }
-    let all = Widget { id: EVERY_TOOL.clone() }
+    let all = Widget { id: EVERY_TOOL.clone(), wide: true }
     let (a, b) = (s.widget_words(one), s.widget_words(all))
-    assert a.contains("Claude") && a.contains("Session 62% 2h 34m") && b.contains("62%") && !b.contains("2h")
+    assert a.contains("Claude") && a.contains("Session 62% 2h 34m") && b == a
+    // Four of them have no room for the time.
+    for i in 1..4u64 { s.seats[i].here = true }
+    b = s.widget_words(all)
+    assert b.contains("62%") && !b.contains("2h")
     s.now += 60
     assert s.widget_words(one) != a && s.widget_words(all) == b
     s.seats[0].reading.limits[0].used = 50.0
     assert s.widget_words(all) != b
     assert s.widget_size(Widget { id: "claude", wide: true }).0 == WIDE && s.widget_size(Widget { id: "codex", wide: true }).0 == SMALL
+    for i in 0..s.seats.len() { s.seats[i].next = NOW + DAY }
+    s.newer.next = NOW + DAY
     s.prefs.widgets = [one]
     assert s.rest() <= 60
+    // Nothing to count down: the Mac can sleep.
+    s.prefs.widgets = [Widget { id: SPENT.clone() }, all]
+    assert s.rest() > 60
+}
+
+test "the widgets stand in line, whatever they show" {
+    let s = State.new(false)
+    s.now = NOW
+    for n in 1..10u64 {
+        if n <= 5 { s.seats[n - 1].here = true } else { s.seats.push(Seat { who: .Claude, id: "claude-$n", name: "Claude $n", here: true }) }
+        assert s.board().len() == n
+        assert s.widget_size(Widget { id: EVERY_TOOL.clone(), wide: true }).1 == SMALL
+        // The small one is as tall as its rows.
+        assert s.widget_size(Widget { id: EVERY_TOOL.clone() }).1 == (if n < 4 { 64.0 } else if n < 7 { 112.0 } else { SMALL })
+        assert s.can_widen(EVERY_TOOL) == (n < 7)
+    }
+    assert s.widget_size(Widget { id: SPENT.clone() }).1 == SMALL && s.widget_size(Widget { id: "claude" }) == (SMALL, SMALL)
+}
+
+test "what is wrong fits on a widget, and its size is a button" {
+    let seat = Seat { who: .Claude, id: "claude", name: "Claude", here: true }
+    assert seat.in_short(NOW, true) == "Relevé…"
+    seat.read_at = NOW
+    assert seat.in_short(NOW, true).is_empty()
+    seat.incident = "Elevated errors on Claude"
+    assert seat.in_short(NOW, true) == "Incident"
+    seat.trouble = .Busy
+    assert seat.in_short(NOW, true) == "En attente"
+    seat.trouble = .Refused(503)
+    assert seat.in_short(NOW, true) == "Erreur 503"
+    let s = State.new(false)
+    s.prefs.widgets = [Widget { id: "claude" }, Widget { id: "codex" }]
+    let cmds = ui.Cmds<Msg>.new()
+    on(mut s, .Widen("claude"), mut cmds)
+    assert s.prefs.widgets[0].wide && !s.prefs.widgets[1].wide && s.todo.save
+}
+
+test "a widget with nothing to show any more is not forgotten when the screen changes" {
+    let s = State.new(false)
+    s.prefs.widgets = [Widget { id: "claude" }]
+    s.pinned.insert("claude", "what it shows")
+    s.redraw_widgets()
+    assert s.pinned.len() == 1 && (s.pinned.get("claude") ?? "gone").is_empty()
 }
 
 test "the spending on the desktop is that of the tools you follow" {

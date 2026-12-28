@@ -83,8 +83,11 @@ pub fn Reading.lowest(r: Reading, now: i64) -> f64 {
     if a < 0.0 { b } else if b < 0.0 { a } else { std.num.min<f64>(a, b) }
 }
 
+/// Under this the liquid is red.
+pub const ALMOST_DRY: f64 = 10.0
+
 /// The limit to show where there is room for one: the session, or the lowest when `by_lowest`, when there is no session,
-/// and when it is empty, as the session is then of no use.
+/// and when it is almost empty, as the session is then of little use.
 pub fn Reading.main(r: Reading, now: i64, by_lowest: bool) -> Option<u64> {
     let lowest = r.lowest(now)
     let plan = false
@@ -93,7 +96,7 @@ pub fn Reading.main(r: Reading, now: i64, by_lowest: bool) -> Option<u64> {
     for i in 0..r.limits.len() {
         let l = r.limits[i]
         if plan && !l.about.is_empty() { continue }
-        if !by_lowest && lowest > 0.0 && l.span == .Session { return .Some(i) }
+        if !by_lowest && lowest >= ALMOST_DRY && l.span == .Session { return .Some(i) }
         if l.left(now) != lowest { continue }
         // Of two that are empty, the one that keeps you waiting.
         if best is .Some(b) { if lowest > 0.0 || l.resets <= r.limits[b].resets { continue } }

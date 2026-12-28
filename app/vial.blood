@@ -34,10 +34,10 @@ fn Look.of_matter(look: Look, m: Matter, l: Liquid) -> ui.Color {
         .Shine => ui.Color.from_rgb(if look.dark { 0xf2f7f6 } else { 0x2a3334 }, 1.0)
         .Mark => look.ink
         .Alarm => look.alarm
-        .Deep => ui.Color.mix_srgb(l.deep, ui.Color.from_rgb(if look.dark { 0x0c1211 } else { 0xffffff }, 1.0), if look.dark { 0.3 } else { 0.25 })
+        .Deep => ui.Color.mix_srgb(l.deep, ui.Color.from_rgb(0x0c1211, 1.0), if look.dark { 0.3 } else { 0.15 })
         .Dim => if look.dark { ui.Color.mix_srgb(l.deep, l.top, 0.2) } else { l.deep }
-        .Mid => ui.Color.mix_srgb(l.deep, l.top, if look.dark { 0.62 } else { 0.35 })
-        .Bright => if look.dark { l.top } else { ui.Color.mix_srgb(l.deep, l.top, 0.55) }
+        .Mid => if look.dark { ui.Color.mix_srgb(l.deep, l.top, 0.62) } else { l.deep }
+        .Bright => if look.dark { l.top } else { ui.Color.mix_srgb(l.deep, l.top, 0.25) }
         .Foam => if look.dark { ui.Color.mix_srgb(l.top, white, 0.6) } else { l.deep }
     }
 }
@@ -144,14 +144,15 @@ fn vial(mut v: ui.View<Msg>, a: Vial, s: State, look: Look) {
         v.decorative()
         // The light that comes through the liquid, behind its characters.
         let deep = level.to_f32() * rows.to_f32() * line
-        v.col("glow", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: step * 2.7, right: step * 2.7, bottom: line * 0.3 } }) { mut v =>
+        v.col("glow", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: step * 2.7, right: step * 2.7 } }) { mut v =>
             if deep > 0.5 {
                 let r = line * 0.9
+                let (hue, high, low) = if look.dark { (liquid.deep, 0.24f32, 0.56f32) } else { (liquid.top, 0.45f32, 0.9f32) }
                 let st = v.style(ui.Style {
-                    radii: .Some(ui.CornerRadii.new(0.0, 0.0, r, r)), bg: .Some(liquid.deep.with_alpha(0.2))
-                    gradient: .Some(ui.Gradient { from: liquid.deep.with_alpha(if look.dark { 0.24 } else { 0.24 }), to: liquid.deep.with_alpha(if look.dark { 0.56 } else { 0.5 }), vertical: true })
+                    radii: .Some(ui.CornerRadii.new(0.0, 0.0, r, r)), bg: .Some(hue.with_alpha(high))
+                    gradient: .Some(ui.Gradient { from: hue.with_alpha(high), to: hue.with_alpha(low), vertical: true })
                 })
-                v.rect("light", ui.Box { w: .Fill, h: .Fixed(deep + line * 0.7), style: st })
+                v.rect("light", ui.Box { w: .Fill, h: .Fixed(deep + line), style: st })
             }
         }
         v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v => for y in 0..a.high {

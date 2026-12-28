@@ -108,7 +108,7 @@ fn events(mut s: State) -> bool needs { Reach } {
         } else if e == mac.EV_OPEN { look_at_mac(mut s); open_at(mut s, s.join_page()) } else if e == mac.EV_SETTINGS { open_at(mut s, .Settings) }
         else if e == mac.EV_OUTSIDE { s.open = false; s.newer.just = false } else if e == mac.EV_REFRESH { round(mut s, .Asked) }
         else if e == mac.EV_COLOUR { s.prefs.liquid = hex(mac.Sys.picked_colour()); s.tinted = s.now }
-        else if e == mac.EV_WOKE { round(mut s, .Opened) } else if e == mac.EV_LOOK { look_around(mut s); s.pinned.clear() } else if e == mac.EV_WIDGET { hear_widget(mut s) }
+        else if e == mac.EV_WOKE { round(mut s, .Opened) } else if e == mac.EV_LOOK { look_around(mut s); s.redraw_widgets() } else if e == mac.EV_WIDGET { hear_widget(mut s) }
         if s.open && (e == mac.EV_ICON || e == mac.EV_OPEN) { round(mut s, .Opened) }
     }
 }

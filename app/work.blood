@@ -164,7 +164,7 @@ pub fn collect(mut s: State) -> bool needs { Ways } {
     }
     if take_reply(s.spend_asked) is .Some(r) {
         s.spend_asked = 0
-        if Spend.parse(r.body) is .Some(all) { s.spend = all }
+        if Spend.parse(r.body) is .Some(all) { s.spend = all; s.spend_read = true }
         any = true
     }
     if s.newer.collect(s.now) { any = true }
@@ -209,7 +209,7 @@ pub fn State.rest(s: State) -> i64 {
     for seat in s.seats { if seat.follow != .Off && seat.asked == 0 { at = std.num.min<i64>(at, seat.next) } }
     if s.prefs.updates && s.newer.asked == 0 { at = std.num.min<i64>(at, s.newer.next) }
     // The time that is left, on the desktop.
-    if !s.prefs.widgets.is_empty() { at = std.num.min<i64>(at, s.now + (if s.low_power { 300 } else { 60 })) }
+    if s.counts_minutes() { at = std.num.min<i64>(at, s.now + (if s.low_power { 300 } else { 60 })) }
     std.num.max<i64>(at - s.now, 1)
 }
 
