@@ -135,6 +135,11 @@ test "one number for a tool: its session, unless the week is empty" {
     ] }
     assert r.main(NOW, false) is .Some(a) && a == 1
     assert r.main(NOW, true) is .Some(b) && b == 2
+    // The week is almost empty: the session says nothing of it.
+    r.limits[2].used = 90.0
+    assert r.main(NOW, false) is .Some(e) && e == 1
+    r.limits[2].used = 98.0
+    assert r.main(NOW, false) is .Some(f) && f == 2
     r.limits[2].used = 100.0
     assert r.main(NOW, false) is .Some(c) && c == 2
     // Both are empty: the session comes back first, and changes nothing.

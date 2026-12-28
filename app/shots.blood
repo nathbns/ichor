@@ -37,6 +37,7 @@ fn sample(fr: bool, dark: bool) -> State needs { std.sys.Fs } {
         Limit { span: .Month, about: "MCP", used: 44.0, resets: soon + 12 * DAY, long: 30 * DAY }
     ], [])
     s.fill("openrouter", "", [], [Note { name: "Balance", value: "$60.00" }, Note { name: "Used", value: "$40.00" }, Note { name: "Total added", value: "$100.00" }, Note { name: "Today", value: "$1.27" }])
+    s.spend_read = true
     s.spend.names = ["claude-opus-5-6", "claude-haiku-5-5", "claude-sonnet-5-6", "/Users/me/atlas", "/Users/me/notes", "/Users/me/website"]
     let x: u64 = 7
     for d in 0..200u64 {

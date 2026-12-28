@@ -66,8 +66,8 @@ fn tile(mut v: ui.View<Msg>, i: u64, wide: f32, front: bool, s: State, look: Loo
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             v.decorative()
             if has_big(seat) {
-                coin(mut v, look)
-            } else { small_vial(mut v, if known { left } else { 0.0 }, look) }
+                coin(mut v, 22.0, look)
+            } else { small_vial(mut v, if known { left } else { 0.0 }, TILE_VIAL, look) }
             v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
                 // What tells an account from the others is the end of its name.
                 let label = label_of(seat.who, seat.id)
