@@ -194,8 +194,8 @@ pub fn round(mut s: State, why: Why) needs { Ways } {
         if !s.prefs.health { s.seats[i].incident = "" }
     }
     if s.prefs.updates && s.now >= s.newer.next { s.newer.look(s.now) }
-    // The journals are only read while someone is there to see them.
-    if s.prefs.costs && s.open && s.spend_asked == 0 && s.now - s.spend_at > FRESH {
+    // The journals are only read while someone is there to see them, or now and then for the desktop.
+    if s.prefs.costs && s.spend_asked == 0 && (s.open && s.now - s.spend_at > FRESH || s.is_pinned(SPENT) && s.now - s.spend_at > 1800) {
         s.spend_at = s.now
         s.spend_asked = mac.Sys.run([], std.bytes.of_str("costs\n--table"), [])
     }
@@ -208,6 +208,8 @@ pub fn State.rest(s: State) -> i64 {
     let at: i64 = s.now + 1800
     for seat in s.seats { if seat.follow != .Off && seat.asked == 0 { at = std.num.min<i64>(at, seat.next) } }
     if s.prefs.updates && s.newer.asked == 0 { at = std.num.min<i64>(at, s.newer.next) }
+    // The time that is left, on the desktop.
+    if !s.prefs.widgets.is_empty() { at = std.num.min<i64>(at, s.now + (if s.low_power { 300 } else { 60 })) }
     std.num.max<i64>(at - s.now, 1)
 }
 

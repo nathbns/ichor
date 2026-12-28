@@ -18,6 +18,8 @@ pub struct Prefs {
     /// "lowest" for the tool with the least left, "each" for one icon a tool, or one tool.
     pub bar: str = "lowest"
     pub beside: Beside = .Percent
+    /// Show the lowest limit where there is room for one, rather than the session.
+    pub by_lowest: bool = false
     /// The colour of the liquid, as `tint_of` reads it.
     pub liquid: str = "potion"
     /// Seconds between two readings, or one of the two above.
@@ -40,6 +42,8 @@ pub struct Prefs {
     pub hook: str = ""
     /// The tool shown last.
     pub shown: str = ""
+    /// What is on the desktop.
+    pub widgets: Vec<Widget> = []
     /// In the order they are shown.
     pub tools: Vec<Pick> = []
 }
@@ -50,14 +54,18 @@ pub fn Prefs.written(p: Prefs) -> str {
     let out = "# Ichor. A tool is on, off, or auto for once it is signed in.\n"
     let beside: str = match p.beside { .Percent => "percent", .Time => "time", .Nothing => "nothing" }
     let every = if p.every == BY_HAND { "hand" } else if p.every == ADAPTIVE { "adaptive" } else { "${p.every}" }
-    out.push("bar = ${p.bar}\nbeside = $beside\nliquid = ${p.liquid}\nevery = $every\nlow = ${p.low}\nback = ${on_off(p.back)}\nspare = ${on_off(p.spare)}\n")
-    out.push("costs = ${on_off(p.costs)}\nhealth = ${on_off(p.health)}\nupdates = ${on_off(p.updates)}\nshortcut = ${p.keys}\nhook = ${p.hook}\nshown = ${p.shown}\n\n[tools]\n")
+    out.push("bar = ${p.bar}\nbeside = $beside\nlimit = ${if p.by_lowest { "lowest" } else { "session" }}\nliquid = ${p.liquid}\nevery = $every\nlow = ${p.low}\nback = ${on_off(p.back)}\nspare = ${on_off(p.spare)}\n")
+    out.push("costs = ${on_off(p.costs)}\nhealth = ${on_off(p.health)}\nupdates = ${on_off(p.updates)}\nshortcut = ${p.keys}\nhook = ${p.hook}\nshown = ${p.shown}\n")
+    for w in p.widgets { out.push("widget = ${w.id} ${if w.wide { "wide" } else { "small" }} ${w.x} ${w.top}\n") }
+    out.push("\n[tools]\n")
     for t in p.tools {
         let f: str = match t.follow { .Auto => "auto", .On => "on", .Off => "off" }
         out.push("${t.id} = $f\n")
     }
     out
 }
+
+fn Prefs.has_widget(p: Prefs, id: str) -> bool { for w in p.widgets { if w.id == id { return true } }; false }
 
 pub fn Prefs.parse(s: str) -> Prefs {
     let p = Prefs {}
@@ -76,6 +84,7 @@ pub fn Prefs.parse(s: str) -> Prefs {
         let n = (try std.num.parse_i64(value)).ok() ?? -1
         if key == "bar" && !value.is_empty() { p.bar = value.clone() }
         if key == "beside" { p.beside = if value == "time" { .Time } else if value == "nothing" { .Nothing } else { .Percent } }
+        if key == "limit" { p.by_lowest = value == "lowest" }
         if key == "liquid" { p.liquid = value.clone() }
         if key == "every" { p.every = if value == "hand" { BY_HAND } else if value == "adaptive" { ADAPTIVE } else if n >= 60 { std.num.min<i64>(n, DAY) } else { 300 } }
         if key == "low" && n >= 0 && n <= 99 { p.low = n }
@@ -87,6 +96,7 @@ pub fn Prefs.parse(s: str) -> Prefs {
         if key == "shortcut" && n >= 0 && n < SHORTCUTS.len().to_i64() { p.keys = n.to_u64() }
         if key == "hook" { p.hook = value.clone() }
         if key == "shown" { p.shown = value.clone() }
+        if key == "widget" { if Widget.parse(value) is .Some(w) { if !p.has_widget(w.id) { p.widgets.push(w.clone()) } } }
     }
     p
 }

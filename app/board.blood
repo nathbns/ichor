@@ -57,7 +57,7 @@ fn board_height(s: State) -> f32 {
 
 fn tile(mut v: ui.View<Msg>, i: u64, wide: f32, front: bool, s: State, look: Look) {
     let seat = s.seats[i]
-    let left = seat.reading.lowest(s.now)
+    let left = s.left_of(i)
     let known = seat.read_at > 0 && left >= 0.0
     let number = if known { percent(left, s.fr) } else if seat.trouble != .None { "!" } else if seat.reading.notes.is_empty() { "…" } else { seat.reading.notes[0].value.clone() }
     v.stack_at("tile", i, ui.Box { w: .Fixed(wide), h: .Fixed(TILE_H) }) { mut v =>

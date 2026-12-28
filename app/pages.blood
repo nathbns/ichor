@@ -8,6 +8,7 @@ pub fn State.height(s: State) -> f32 {
         .Board => board_height(s)
         .Vial(i) => vial_height(s, i)
         .Spend | .Settings | .Add => LONG_H
+        .Widgets => widgets_height(s)
         .Form(i) => form_height(s, i)
         .Join(who) => join_height(s, who, "")
         .Again(i) => join_height(s, s.seats[i].who, s.seats[i].id)
@@ -189,6 +190,7 @@ pub fn State.word_of(s: State, a: Ask) -> str {
             pick(fr, "L’outil le plus bas", "The lowest tool")
         }
         .Beside => match s.prefs.beside { .Percent => pick(fr, "Ce qui reste", "What is left"), .Time => pick(fr, "Le temps avant le départ", "Time to the reset"), .Nothing => pick(fr, "Rien", "Nothing") }
+        .Limit => if s.prefs.by_lowest { pick(fr, "La plus basse", "The lowest") } else { pick(fr, "La session", "The session") }
         .Tint => {
             for t in TINTS { if t.key == s.prefs.liquid { return pick(fr, t.fr, t.en) } }
             hex(tint_of(s.prefs.liquid))
@@ -225,8 +227,12 @@ fn settings_page(mut v: ui.View<Msg>, s: State, look: Look) {
         section(mut v, "in the bar", pick(s.fr, "Barre de menus", "Menu bar"), look)
         choice(mut v, "bar", pick(s.fr, "Icône", "Icon"), s.word_of(.Bar), look, .Bar)
         choice(mut v, "beside", pick(s.fr, "Dans l’icône", "In the icon"), s.word_of(.Beside), look, .Beside)
+        choice(mut v, "limit", pick(s.fr, "Limite affichée", "Limit shown"), s.word_of(.Limit), look, .Limit)
         choice(mut v, "liquid", pick(s.fr, "Couleur du liquide", "Colour of the liquid"), s.word_of(.Tint), look, .Tint)
         choice(mut v, "keys", pick(s.fr, "Raccourci clavier", "Keyboard shortcut"), s.word_of(.Keys), look, .Keys)
+        section(mut v, "on the desktop", pick(s.fr, "Bureau", "Desktop"), look)
+        let pinned = s.on_desktop().len()
+        way_to(mut v, "widgets", "Widgets", if pinned == 0 { pick(s.fr, "Aucun", "None") } else { "$pinned" }, look, .Go(.Widgets))
         section(mut v, "alerts", pick(s.fr, "Alertes", "Alerts"), look)
         choice(mut v, "low", pick(s.fr, "Prévenir", "Warn"), s.word_of(.Low), look, .Low)
         switch(mut v, "back", pick(s.fr, "Dire quand une limite repart", "Tell when a limit starts again"), s.prefs.back, look, .Back)
@@ -375,6 +381,7 @@ pub fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             .Spend => spend_page(mut v, s, look)
             .Settings => settings_page(mut v, s, look)
             .Add => add_page(mut v, s, look)
+            .Widgets => widgets_page(mut v, s, look)
             .Form(i) => form_page(mut v, i, s, look)
             .Join(who) => join_page(mut v, who, "", s, look)
             .Again(i) => join_page(mut v, s.seats[i].who, s.seats[i].id, s, look)
