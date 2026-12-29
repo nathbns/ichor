@@ -1,7 +1,7 @@
 /// Ichor: what is left of your AI plans, in the menu bar.
 Package {
     name: "ichor"
-    version: "0.6.0"
+    version: "0.6.1"
     entry: "ichor.main"
     deps: [
         Dep { name: "mac", allow_ffi: true }

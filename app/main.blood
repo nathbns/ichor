@@ -2,7 +2,7 @@
 namespace ichor
 
 /// The one place it is written; tools/pack.blood reads it here.
-pub const VERSION: str = "0.6.0"
+pub const VERSION: str = "0.6.1"
 
 /// The panel's distance from the menu bar and from the sides of the screen.
 const AWAY: f32 = 6.0
