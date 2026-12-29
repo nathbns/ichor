@@ -1,0 +1,55 @@
+/// The key of Claude Code lasts eight hours, and Claude Code renews it when it runs. After a night, nobody has: Ichor
+/// opens Claude Code for a moment, with nothing to say to it. No model is asked, so it takes nothing from the plan.
+namespace ichor
+
+/// How long to leave it alone after a try that changed nothing.
+const RENEW_AGAIN: i64 = HOUR
+/// Claude Code gives up by itself before that.
+const RENEW_MAX: u64 = 45
+
+/// Whether this key ran out and its tool can renew it without you.
+pub fn Seat.may_renew(seat: Seat, k: Key, now: i64) -> bool {
+    seat.who == .Claude && !k.token.is_empty() && !k.is_good(now) && k.renews > now && now >= seat.renew_at
+}
+
+/// Asks its tool to renew the key, in a process of its own. The last numbers stay meanwhile.
+fn Seat.renew(mut seat: Seat) needs { mac.Sys } {
+    seat.asked = mac.Sys.run([], std.bytes.of_str("renew\n${seat.id}"), [])
+    seat.renewing = seat.asked != 0
+    if seat.renewing { seat.trouble = .None }
+}
+
+/// It is done: `k` is the key that is there now. True when it can be used.
+pub fn Seat.renewed(mut seat: Seat, k: Key, now: i64) -> bool {
+    seat.renewing = false
+    seat.asked = 0
+    if k.is_good(now) { seat.key = k.clone(); return true }
+    seat.trouble = .SignedOut
+    seat.renew_at = now + RENEW_AGAIN
+    seat.next = now + FRESH
+    false
+}
+
+/// Claude Code stays open until its new key is written down: one that closes earlier loses it, and signs you out.
+/// `at` is its folder when it is not the usual one, `kept` where its key is without the Keychain.
+pub fn renew_script(at: str, safe: str, kept: str, empty: str) -> str {
+    let out = script_head(.Claude, at)
+    out.push("unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN\nexport CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n")
+    out.push("command -v claude > /dev/null || exit 1\nmkdir -p ${shell_word(empty)} && cd ${shell_word(empty)} || exit 1\n")
+    // When it was written, never what it is.
+    out.push("mark() { /usr/bin/security find-generic-password -s ${shell_word(safe)} 2> /dev/null | /usr/bin/grep '\"mdat\"'; /usr/bin/stat -f %m ${shell_word(kept)} 2> /dev/null; }\n")
+    out.push("was=$$(mark)\nn=0\n{ while [ $$n -lt $RENEW_MAX ] && [ \"$$(mark)\" = \"$$was\" ]; do sleep 1; n=$$((n + 1)); done; sleep 1; } |\n")
+    out.push("    claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --settings '{\"disableAllHooks\":true}' > /dev/null 2>&1\n")
+    out
+}
+
+/// `ichor renew NAME`, for the panel.
+pub fn renew(id: str) -> u8 needs { std.sys.Env, std.sys.Process } {
+    if id != Who.Claude.key() && label_of(.Claude, id).is_empty() { return 2 }
+    let at = account_folder(.Claude, id)
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", renew_script(own_folder(.Claude, id), claude_safe(at, home()), "$at/.credentials.json", "${cache_folder()}/renew")]
+    cmd.timeout_ns = 75000000000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return 1 }
+    if out.status is .Code(0) { 0 } else { 1 }
+}

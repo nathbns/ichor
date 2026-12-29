@@ -35,6 +35,10 @@ pub struct Seat {
     pub quiet: i64 = 0
     /// The question under way, 0 for none.
     pub asked: u64 = 0
+    /// It is not a question, but its tool that renews the key.
+    pub renewing: bool = false
+    /// Not to try that again before.
+    pub renew_at: i64 = 0
     pub reading: Reading = Reading {}
     /// When it last answered, 0 for never.
     pub read_at: i64 = 0

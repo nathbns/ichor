@@ -68,7 +68,7 @@ ichor key zai            # keeps a key, read from the standard input
 
 ## Your data
 
-- The sessions of your tools are read, never changed or renewed. Each goes only to its own service.
+- The sessions of your tools are read, never changed. Each goes only to its own service. When the one of Claude Code has run out, Ichor opens Claude Code for a moment so that it renews it. That takes nothing from your plan.
 - The keys you type are in `~/.config/ichor/keys`, which only you can read. They are not encrypted.
 - Each tool you add is asked in a process of its own, at its own address. A redirect to another site is not followed.
 - Once a day, it asks GitHub for the number of the latest version. You can turn that off in the settings.

@@ -48,7 +48,8 @@ fn ask(mut seat: Seat, now: i64, pace: i64) needs { Ways } {
             seat.read_at = 0
             return
         }
-        if !seat.key.is_good(now) {
+        // Asking with it anyway tells whether there is a network, which it takes to renew it.
+        if !seat.key.is_good(now) && !seat.may_renew(seat.key, now) {
             seat.trouble = .SignedOut
             seat.next = now + FRESH
             return
@@ -150,16 +151,21 @@ pub fn collect(mut s: State) -> bool needs { Ways } {
         }
         let .Some(r) = take_reply(s.seats[i].asked) else { continue }
         any = true
+        if s.seats[i].renewing {
+            let k = find_key(s.seats[i].who, s.seats[i].id)
+            if s.seats[i].renewed(k, s.now) { send(mut s.seats[i]) }
+            continue
+        }
         let old = s.seats[i].key.token.clone()
         s.seats[i].hear(r.status, r.retry, r.body, s.now, pace)
         if s.seats[i].trouble == .None { add_levels(s.levels.note(s.seats[i].id, s.seats[i].reading, s.now)) }
-        if r.status == 401 && s.seats[i].who != .Cursor && s.seats[i].who != .Added {
+        if s.seats[i].trouble == .SignedOut && s.seats[i].who != .Cursor && s.seats[i].who != .Added {
             // The tool may have renewed its session since we read it.
             let k = find_key(s.seats[i].who, s.seats[i].id)
             if k.is_good(s.now) && k.token != old {
                 s.seats[i].key = move k
                 send(mut s.seats[i])
-            }
+            } else if s.seats[i].may_renew(k, s.now) { s.seats[i].renew() }
         }
     }
     if take_reply(s.spend_asked) is .Some(r) {
@@ -184,7 +190,7 @@ pub fn round(mut s: State, why: Why) needs { Ways } {
             .Opened => s.prefs.every != BY_HAND && (s.seats[i].here || s.seats[i].who == .Added) && old > FRESH
             .Asked => old > 5
         })
-        if why == .Asked { s.seats[i].quiet = 0 }
+        if why == .Asked { s.seats[i].quiet = 0; s.seats[i].renew_at = 0 }
         if due { ask(mut s.seats[i], s.now, pace) }
         let url = s.seats[i].who.health_url()
         if s.prefs.health && s.seats[i].followed() && !url.is_empty() && s.seats[i].health_asked == 0 && s.now >= s.seats[i].health_next {
