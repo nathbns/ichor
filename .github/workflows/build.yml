@@ -1,0 +1,97 @@
+# Each pull request is checked, tested and built. On main, a version that was never released goes out.
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app:
+    # Its Xcode decides how the app looks: a newer one can change that.
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      BLOOD: 0.0.25
+      BLOOD_SHA256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        id: version
+        run: |
+          stop() { echo "::error file=$1::$2"; exit 1; }
+          says() { grep -qF "$2" "$1" || stop "$1" "it does not say $v, as app/main.blood does"; }
+          v=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' app/main.blood)
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || stop app/main.blood "no version was found"
+          says app/package.blood "version: \"$v\""
+          says tools/package.blood "version: \"$v\""
+          says docs/index.html "<span class=\"version\">$v</span>"
+          tags=$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/v$v")
+          if [ -z "$tags" ]; then new=true; else new=false; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Install Blood
+        run: |
+          to="$HOME/.blood/toolchains/v$BLOOD"
+          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-macos-arm64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c
+          mkdir -p "$to" "$HOME/.blood/bin"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$to"
+          ln -s "$to/blood" "$HOME/.blood/bin/blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood test
+      - run: blood run pack.main -- zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ichor
+          path: |
+            out/Ichor.zip
+            out/Ichor.zip.sha256
+          if-no-files-found: error
+
+  release:
+    needs: app
+    if: github.event_name == 'push' && needs.app.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The only job that can write here, and it runs nothing of the project.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Ichor
+
+      - name: Release it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.app.outputs.version }}
+        run: |
+          sha256sum -c Ichor.zip.sha256
+          cat > notes.md <<'NOTES'
+          If you have Ichor, open the panel and click **Update**. Otherwise, one line installs it:
+
+          ```sh
+          curl -fsSL https://ichor.ben-soussan.com/install.sh | sh
+          ```
+          NOTES
+          gh release create "v$VERSION" Ichor.zip Ichor.zip.sha256 --target "$GITHUB_SHA" --title "Ichor $VERSION" --notes-file notes.md --generate-notes
