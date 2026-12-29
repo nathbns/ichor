@@ -1,0 +1,33 @@
+namespace ichor
+
+fn night(renews: i64) -> Key { Key { token: "a", plan: "Max 5x", until: NOW - 5 * HOUR, renews } }
+
+test "a key says until when it can be renewed" {
+    let k = claude_key("{\"claudeAiOauth\":{\"accessToken\":\"abc\",\"refreshToken\":\"r\",\"expiresAt\":1798320100000,\"refreshTokenExpiresAt\":1799000000000}}")
+    assert k.until == 1798320100 && k.renews == 1799000000
+    // An older Claude Code does not say.
+    assert claude_key("{\"claudeAiOauth\":{\"accessToken\":\"abc\",\"refreshToken\":\"r\",\"expiresAt\":1798320100000}}").renews > 1798320100
+    assert claude_key("{\"claudeAiOauth\":{\"accessToken\":\"abc\",\"refreshToken\":\"\",\"expiresAt\":1798320100000,\"refreshTokenExpiresAt\":1799000000000}}").renews == 0
+}
+
+test "after a night the key is renewed, and you are only asked when that fails" {
+    let s = Seat { who: .Claude, id: "claude", name: "Claude", here: true, key: night(NOW + 20 * DAY) }
+    assert s.may_renew(s.key, NOW)
+    // One that is still good, that nobody can renew, or whose sign-in is over.
+    assert !s.may_renew(Key { token: "a", until: NOW + HOUR, renews: NOW + DAY }, NOW) && !s.may_renew(night(0), NOW) && !s.may_renew(night(NOW - 1), NOW)
+    assert !s.may_renew(Key {}, NOW) && !(Seat { who: .Codex, id: "codex", name: "Codex" }).may_renew(night(NOW + DAY), NOW)
+    s.renewing = true
+    s.asked = 7
+    assert s.renewed(Key { token: "b", until: NOW + 8 * HOUR, renews: NOW + DAY }, NOW)
+    assert s.key.token == "b" && s.trouble == .None && !s.renewing && s.asked == 0
+    // It changed nothing: say so, and do not open Claude Code every minute.
+    s.renewing = true
+    assert !s.renewed(night(NOW + DAY), NOW)
+    assert s.trouble == .SignedOut && s.next == NOW + 60 && !s.may_renew(night(NOW + DAY), NOW + 60) && s.may_renew(night(NOW + DAY), NOW + HOUR)
+}
+
+test "Claude Code is opened for each account, with nothing to say" {
+    let one = renew_script("", "Claude Code-credentials", "/Users/me/.claude/.credentials.json", "/tmp/it's")
+    assert one.contains("unset CLAUDE_CONFIG_DIR") && one.contains("-s 'Claude Code-credentials'") && one.contains("cd '/tmp/it'\\''s'") && !one.contains(" -w")
+    assert renew_script("/Users/me/.claude-work", "x", "y", "z").contains("export CLAUDE_CONFIG_DIR='/Users/me/.claude-work'")
+}

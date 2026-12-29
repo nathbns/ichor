@@ -1,5 +1,5 @@
-/// The sessions the tools already have on this Mac. Ichor only reads them. It never renews one, since
-/// that would sign the tool itself out, and never writes one down.
+/// The sessions the tools already have on this Mac. Ichor only reads them. It never renews one by itself,
+/// since that would sign the tool out, and never writes one down: see renew.blood.
 namespace ichor
 
 pub struct Key {
@@ -9,6 +9,8 @@ pub struct Key {
     pub plan: str = ""
     /// In seconds since 1970, 0 when it does not say.
     pub until: i64 = 0
+    /// Until when its tool can renew it without you, 0 for never.
+    pub renews: i64 = 0
 }
 
 pub fn Key.is_good(k: Key, now: i64) -> bool { !k.token.is_empty() && (k.until == 0 || k.until > now + 30) }
@@ -27,9 +29,10 @@ pub fn claude_plan(plan: str, tier: str) -> str {
 pub fn claude_key(s: str) -> Key {
     let v = parse(s)
     let .Some(o) = v.get_view("claudeAiOauth") else { return Key {} }
+    let (until, last) = (moment(o, "expiresAt"), moment(o, "refreshTokenExpiresAt"))
     Key {
         token: text(o, "accessToken"), plan: claude_plan(text(o, "subscriptionType"), text(o, "rateLimitTier"))
-        until: moment(o, "expiresAt")
+        until, renews: if text(o, "refreshToken").is_empty() { 0 } else if last > 0 { last } else { until + 30 * DAY }
     }
 }
 

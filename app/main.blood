@@ -363,6 +363,7 @@ pub fn main() -> u8 {
         let args = std.os.args()
         // Many files to read: the only thing that needs more than one thread.
         if args.len() == 2 && args[0] == "ask" { provide { mac.Web.Live } { return answer_of(args[1]) } }
+        if args.len() == 2 && args[0] == "renew" { return renew(args[1]) }
         if args.len() > 0 && args[0] == "costs" { provide { std.tasks.PoolTasks } { return costs(args) } }
         let updated = args.len() == 1 && args[0] == "updated"
         if args.len() > 0 && !updated { return command(args) }
