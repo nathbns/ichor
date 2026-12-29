@@ -82,7 +82,8 @@ blood check && blood test      # the code and its tests
 blood run shots.main           # a picture of each page in out/shots
 ```
 
-GitHub checks, tests and builds each pull request, and `main` after each merge. To release a version, change its number in `app/main.blood`, `app/package.blood`, `tools/package.blood` and `docs/index.html`: it goes out once that is merged into `main`.
+GitHub checks, tests and builds each pull request. Each merge into `main` is then released under the next number, 0.6.1 after 0.6.0, and the panel offers the update. Only the README or the site changed? Then nothing is released.
+For a larger step, choose the number in your pull request: `sh .github/version.sh 0.7.0`.
 
 | Folder | |
 |---|---|
