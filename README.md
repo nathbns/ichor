@@ -77,9 +77,12 @@ ichor key zai            # keeps a key, read from the standard input
 ## Work on it
 
 ```sh
+blood pkg fetch                # what it needs, the first time
 blood check && blood test      # the code and its tests
 blood run shots.main           # a picture of each page in out/shots
 ```
+
+GitHub checks, tests and builds each pull request, and `main` after each merge. To release a version, change its number in `app/main.blood`, `app/package.blood`, `tools/package.blood` and `docs/index.html`: it goes out once that is merged into `main`.
 
 | Folder | |
 |---|---|
