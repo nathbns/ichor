@@ -1,4 +1,5 @@
-# Each pull request is checked, tested and built. On main, a version that was never released goes out.
+# Each pull request is checked, tested and built. Each merge into main is also released, under the next number: the
+# panel then offers the update.
 name: Build
 
 on:
@@ -28,19 +29,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The last version, to compare with it.
+          fetch-depth: 0
 
-      - name: Read the version
+      - name: Choose the version
         id: version
         run: |
-          stop() { echo "::error file=$1::$2"; exit 1; }
-          says() { grep -qF "$2" "$1" || stop "$1" "it does not say $v, as app/main.blood does"; }
-          v=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' app/main.blood)
-          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || stop app/main.blood "no version was found"
-          says app/package.blood "version: \"$v\""
-          says tools/package.blood "version: \"$v\""
-          says docs/index.html "<span class=\"version\">$v</span>"
-          tags=$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/v$v")
-          if [ -z "$tags" ]; then new=true; else new=false; fi
+          v=$(sh .github/version.sh)
+          last=$(git tag --list 'v*' --sort=-version:refname | sed -n 1p)
+          last=${last#v}
+          new=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ "$(printf '%s\n' "$v" "$last" | sort -V | tail -n 1)" != "$last" ]; then
+              # Someone chose a number.
+              new=true
+            elif git diff --quiet "v$last" HEAD -- . ':!README.md' ':!docs' ':!shots' ':!.github' && git diff --quiet "v$last" HEAD -- docs/install.sh; then
+              echo "::notice::The app is the same as in $last: nothing to release."
+            else
+              v=$(sh .github/version.sh "${last%.*}.$((${last##*.} + 1))")
+              new=true
+            fi
+          fi
+          if [ $new = true ]; then echo "::notice::This is Ichor $v."; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "new=$new" >> "$GITHUB_OUTPUT"
 
@@ -72,26 +82,55 @@ jobs:
     if: github.event_name == 'push' && needs.app.outputs.new == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # The only job that can write here, and it runs nothing of the project.
+    # The only job that can write here. Of the project, it only runs version.sh.
     permissions:
       contents: write
+      pages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.app.outputs.version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Ichor
+          path: out
+
+      - name: Write the version down
+        id: main
+        run: |
+          (cd out && sha256sum -c Ichor.zip.sha256)
+          git fetch -q origin main
+          if [ "$(git log -1 --format='%P %s' FETCH_HEAD)" = "$GITHUB_SHA Ichor $VERSION" ]; then
+            echo "This is a second try: it is written already."
+          elif [ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::notice::Something else was merged meanwhile: its own build releases both."
+            exit 0
+          else
+            sh .github/version.sh "$VERSION"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git diff --quiet || git commit -qam "Ichor $VERSION"
+            git tag "v$VERSION"
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Release it
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.app.outputs.version }}
+        if: steps.main.outputs.ready == 'true'
         run: |
-          sha256sum -c Ichor.zip.sha256
-          cat > notes.md <<'NOTES'
+          cat > out/notes.md <<'NOTES'
           If you have Ichor, open the panel and click **Update**. Otherwise, one line installs it:
 
           ```sh
           curl -fsSL https://ichor.ben-soussan.com/install.sh | sh
           ```
           NOTES
-          gh release create "v$VERSION" Ichor.zip Ichor.zip.sha256 --target "$GITHUB_SHA" --title "Ichor $VERSION" --notes-file notes.md --generate-notes
+          gh release create "v$VERSION" out/Ichor.zip out/Ichor.zip.sha256 --verify-tag --title "Ichor $VERSION" --notes-file out/notes.md --generate-notes
+
+      # What a workflow pushes does not always update the site.
+      - name: Update the site
+        if: steps.main.outputs.ready == 'true'
+        run: gh api -X POST "repos/$GH_REPO/pages/builds" || echo "::warning::The site still tells the last version."
