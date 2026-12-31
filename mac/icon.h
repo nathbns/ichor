@@ -6,6 +6,9 @@
 // three characters, or none.
 NSImage *ichor_vial_image(float level, float height, float swing, NSString *text);
 
+// Whether it is a cup of coffee, in place of the vial.
+extern bool ichor_cup;
+
 // The liquids: [the usual one, little left, almost nothing][a light menu bar, a dark one][top, bottom, surface].
 extern uint32_t ichor_liquids[3][2][3];
 

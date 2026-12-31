@@ -11,13 +11,21 @@ const CORNER: f32 = 16.0
 bundle Reach = { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio, mac.Sys }
 
 /// Gives the icon its liquids: yours, then the ones that warn.
-fn paint(tint: u32) needs { mac.Sys } {
+fn paint(p: Prefs) needs { mac.Sys } {
+    let tint = tint_of(p.liquid)
+    let coffee = theme_of(p.liquid) == COFFEE
+    mac.Sys.cup(if coffee { 1 } else { 0 })
     let all: [u32; 3] = [tint, 0xff9230, 0xff4245]
     for kind in 0..3u64 {
         for dark in 0..2u32 {
-            let p = potion(all[kind], dark == 1)
-            mac.Sys.liquid(kind.to_u32(), dark, p[0], p[1], p[2])
+            let c = potion(all[kind], dark == 1)
+            mac.Sys.liquid(kind.to_u32(), dark, c[0], c[1], c[2])
         }
+    }
+    if p.cups() { mac.Sys.scene_ready() }
+    if coffee {
+        mac.Sys.liquid(0, 1, 0x945a2e, 0x613519, 0xf0c893)
+        mac.Sys.liquid(0, 0, 0xd9a878, 0xbb8450, 0x7a4524)
     }
 }
 
@@ -57,7 +65,8 @@ fn open_at(mut s: State, page: Page) needs { mac.Sys } {
 }
 
 fn look_around(mut s: State) needs { mac.Sys } {
-    s.dark = mac.Sys.dark() == 1
+    // It is always dark, but with the vial.
+    s.dark = s.prefs.cups() || mac.Sys.dark() == 1
     s.calm = mac.Sys.reduce_motion() == 1
 }
 
@@ -107,7 +116,7 @@ fn events(mut s: State) -> bool needs { Reach } {
             if s.open { s.open = false } else { look_at_mac(mut s); open_at(mut s, s.join_page()) }
         } else if e == mac.EV_OPEN { look_at_mac(mut s); open_at(mut s, s.join_page()) } else if e == mac.EV_SETTINGS { open_at(mut s, .Settings) }
         else if e == mac.EV_OUTSIDE { s.open = false; s.newer.just = false } else if e == mac.EV_REFRESH { round(mut s, .Asked) }
-        else if e == mac.EV_COLOUR { s.prefs.liquid = hex(mac.Sys.picked_colour()); s.tinted = s.now }
+        else if e == mac.EV_COLOUR { s.prefs.liquid = with_colour(s.prefs.liquid, mac.Sys.picked_colour()); s.tinted = s.now }
         else if e == mac.EV_WOKE { round(mut s, .Opened) } else if e == mac.EV_LOOK { look_around(mut s); s.redraw_widgets() } else if e == mac.EV_WIDGET { hear_widget(mut s) }
         if s.open && (e == mac.EV_ICON || e == mac.EV_OPEN) { round(mut s, .Opened) }
     }
@@ -148,13 +157,21 @@ fn answer(mut s: State, a: Ask) needs { Reach } {
             lines = [pick(fr, "La session", "The session"), pick(fr, "La plus basse", "The lowest")]
             if choose(lines, if s.prefs.by_lowest { 1 } else { 0 }) is .Some(n) { s.prefs.by_lowest = n == 1 }
         }
-        .Tint => {
+        .Theme => {
             for t in TINTS { lines.push(pick(fr, t.fr, t.en)) }
-            for i in 0..TINTS.len() { if TINTS[i].key == s.prefs.liquid { now = i.to_i64() } }
-            for l in ["-", pick(fr, "Autre couleur…", "Another colour…")] { lines.push(l.clone()) }
-            if now < 0 { now = TINTS.len().to_i64() + 1 }
+            now = theme_of(s.prefs.liquid).to_i64()
             let .Some(n) = choose(lines, now) else { return }
-            if n < TINTS.len() { s.prefs.liquid = TINTS[n].key.clone() } else { mac.Sys.pick_colour(tint_of(s.prefs.liquid)); return }
+            if n.to_i64() == now { return }
+            s.prefs.liquid = TINTS[n].key.clone()
+            s.poured = s.frame
+        }
+        .Colour => {
+            let all = colours_of(theme_of(s.prefs.liquid))
+            for i in 0..all.len() { lines.push(pick(fr, all[i].fr, all[i].en)); if all[i].key == s.prefs.liquid { now = i.to_i64() } }
+            for l in ["-", pick(fr, "Autre couleur…", "Another colour…")] { lines.push(l.clone()) }
+            if now < 0 { now = all.len().to_i64() + 1 }
+            let .Some(n) = choose(lines, now) else { return }
+            if n < all.len() { s.prefs.liquid = all[n].key.clone() } else { mac.Sys.pick_colour(tint_of(s.prefs.liquid)); return }
         }
         .Every => {
             for i in 0..PACES.len() { lines.push(every_word(PACES[i], fr)); if PACES[i] == s.prefs.every { now = i.to_i64() } }
@@ -297,7 +314,7 @@ fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host }
     look_at_clock(mut s)
     s.levels = load_levels(s.now)
     let painted = s.prefs.liquid.clone()
-    paint(tint_of(painted))
+    paint(s.prefs)
     let _ = take_keys(s)
     look_around(mut s)
     show_icons(s)
@@ -306,7 +323,7 @@ fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host }
     r.set_quit_policy(.Explicit)
     let own = resources()
     let fonts = if own.is_empty() { "./fonts" } else { "$own/fonts" }
-    for (face, style) in FACES { r.font(face, face_file(fonts, style)) }
+    for (face, style) in s.faces() { r.font(face, face_file(fonts, style)) }
     if updated {
         // The menu bar takes a moment to give the icon its place.
         mac.Sys.wait(600)
@@ -329,7 +346,13 @@ fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host }
         // A colour is saved once the mouse has settled on it.
         if s.tinted > 0 && (!stay || s.now > s.tinted) { s.tinted = 0; save_prefs(s.prefs) }
         if !stay { return 0 }
-        if s.prefs.liquid != painted { painted = s.prefs.liquid.clone(); paint(tint_of(painted)) }
+        if s.prefs.liquid != painted {
+            painted = s.prefs.liquid.clone()
+            paint(s.prefs)
+            look_around(mut s)
+            for (face, style) in s.faces() { r.font(face, face_file(fonts, style)) }
+            s.stirred = true
+        }
         round(mut s, .Due)
         if collect(mut s) { warn(mut s); s.stirred = true }
         show_icons(s)
@@ -355,6 +378,9 @@ fn menu_bar(updated: bool) -> u8 needs { Reach, ui.WindowHost, ui.desktop.Host }
             let knobs = ui.GlassKnobs { appearance: if s.dark { .Dark } else { .Light }, ..ui.GlassKnobs.glass(.Regular, CORNER) }
             let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_glass(knobs) }
         }
+        // What the theme draws goes over the page.
+        let cups = if s.open && r.is_open(ui.app.MAIN) { s.scene() } else { [] }
+        if mac.Sys.scene(cups[0..cups.len()], std.bytes.of_str(s.scene_key())) == 0 && !s.flat { s.flat = true; s.stirred = true }
     }
 }
 

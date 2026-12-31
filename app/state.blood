@@ -74,7 +74,7 @@ pub enum Page {
 
 /// A setting with more than two answers, asked with a menu of macOS.
 @derive(Copy, Eq)
-pub enum Ask { Bar, Beside, Limit, Tint, Every, Low, Keys, Seat(u64), Option(u64) }
+pub enum Ask { Bar, Beside, Limit, Theme, Colour, Every, Low, Keys, Seat(u64), Option(u64) }
 
 /// A setting that is on or off.
 @derive(Copy, Eq)
@@ -156,6 +156,10 @@ pub struct State {
     pub todo: Todo = Todo {}
     /// What each widget shows, to draw it again only when that changes.
     pub pinned: Map<str, str> = Map.new()
+    /// This Mac cannot draw the themes: they have vials.
+    pub flat: bool = false
+    /// A picture of them, where there is no panel to draw them on.
+    pub still: ui.ImageId = ui.ImageId.none()
 }
 
 pub const RANGES: [i64; 4] = [7, 30, 90, 365]

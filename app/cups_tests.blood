@@ -1,0 +1,112 @@
+/// The themes, and where what they draw stands.
+namespace ichor
+
+/// What comes before the first of them.
+const HEAD: u64 = 4
+
+/// One tool with `n` limits, in the theme of coffee.
+fn with_limits(n: u64) -> State {
+    let s = State.new(false)
+    s.prefs.liquid = "coffee"
+    s.now = 1000
+    s.seats[0].follow = .On
+    s.seats[0].read_at = 900
+    let limits: Vec<Limit> = []
+    for i in 0..n { limits.push(Limit { span: if i == 0 { .Session } else { .Week }, used: 10.0 * i.to_f64() + 5.0, long: 5 * HOUR }) }
+    s.seats[0].reading = Reading { limits: move limits }
+    s
+}
+
+test "every theme is drawn, but the first" {
+    assert !Prefs {}.cups()
+    for i in 0..TINTS.len() { assert theme_of(TINTS[i].key) == i && tint_of(TINTS[i].key) == TINTS[i].rgb }
+    let p = Prefs { liquid: "eye #4d7fae" }
+    assert Prefs.parse(p.written()).cups() && tint_of(Prefs.parse(p.written()).liquid) == 0x4d7fae
+    // What the drawing is told: which one, and its colour.
+    let s = with_limits(1)
+    assert s.scene()[2] == 1.0 && s.scene()[3].to_u32() == tint_of("coffee")
+    s.prefs.liquid = "eye #ffffff"
+    assert s.scene()[2] == 3.0 && s.scene()[3].to_u32() == 0xffffff
+    for potion in ["potion", "elixir", "#ffffff"] { s.prefs.liquid = potion.clone(); assert s.scene().is_empty() }
+}
+
+test "a theme and its colour" {
+    // The potions of before are still there. A name nobody knows is the first.
+    for t in POTIONS { assert theme_of(t.key) == POTION && tint_of(t.key) == t.rgb }
+    for t in EYES { assert theme_of(t.key) == EYE && tint_of(t.key) == t.rgb }
+    for bad in ["", "eyes", "eye #12345", "#12345g", "eye "] { assert tint_of(bad) == TINTS[theme_of(bad)].rgb }
+    assert colours_of(COFFEE).is_empty() && colours_of(BLOOD).is_empty()
+    assert with_colour("eye", 0x4d7fae) == EYES[1].key && with_colour("mint", 0x0a0b0c) == "#0a0b0c"
+}
+
+test "a large one for the limit that matters, then the others under it" {
+    for theme in ["coffee", "blood", "eye"] {
+        for n in 1..10u64 {
+            let s = with_limits(n)
+            s.prefs.liquid = theme.clone()
+            let v = s.scene()
+            assert s.brews() && v.len() == HEAD + n * 6 && v[8] == 2.0
+            // How far each goes from its middle.
+            let far: f32 = if theme == "coffee" { 1.56 } else { 1.06 }
+            // The bag hangs from the top. The other two go out on the right.
+            assert v[4] + v[6] * 0.55 < WIDE && (theme == "blood" || v[5] - v[6] * far > 0.0) && v[5] + v[6] * far < LARGE_H
+            assert std.f32.abs(v[7] - 0.95) < 0.001
+            for i in 1..n {
+                let (x, y, unit) = (v[4 + i * 6], v[5 + i * 6], v[6 + i * 6] * far)
+                assert x - unit > 10.0 && x + unit < WIDE && y - unit >= LARGE_H && y + unit < s.height() - FOOT_H
+                assert std.f32.abs(v[7 + i * 6] - (0.95 - 0.1 * i.to_f32())) < 0.001
+            }
+            // With vials it takes the same room.
+            let high = s.height()
+            s.prefs.liquid = "potion"
+            assert s.height() == high
+        }
+    }
+}
+
+test "the limit that is almost empty takes the large one" {
+    let s = with_limits(3)
+    s.seats[0].reading.limits[2].used = 96.0
+    assert s.poured_first(s.seats[0]) == [2, 0, 1]
+    assert std.f32.abs(s.scene()[7] - 0.04) < 0.001
+}
+
+test "a small one for each tool, once there are two" {
+    let s = with_limits(2)
+    s.seats[1].follow = .On
+    let v = s.scene()
+    assert v.len() == HEAD + 4 * 6 && v[4 + 4] == 2.0 && v[4 + 2 * 6 + 4] == 0.0
+    // Not read yet: it is empty.
+    assert v[4 + 3 * 6 + 3] == 0.0
+}
+
+test "nothing is drawn on the other pages, nor on a Mac that cannot draw them" {
+    let s = with_limits(2)
+    assert !s.scene().is_empty() && !s.widget_scene(Widget { id: s.seats[0].id.clone() }).is_empty()
+    s.page = .Settings
+    assert s.scene().is_empty()
+    s.page = .Board
+    s.flat = true
+    assert s.scene().is_empty() && s.widget_scene(Widget { id: s.seats[0].id.clone() }).is_empty()
+}
+
+test "a tool has one cup on the desktop, with its handle in sight" {
+    let s = with_limits(3)
+    for wide in [false, true] {
+        let w = Widget { id: s.seats[0].id.clone(), wide }
+        let (across, high) = s.widget_size(w)
+        let v = s.widget_scene(w)
+        assert v.len() == HEAD + 6
+        let (x, y) = (v[4] + v[6] * 1.36 * std.f32.cos(v[9]), v[5] + v[6] * 1.36 * std.f32.sin(v[9]))
+        assert x > 0.0 && x < across && y > 0.0 && y < high
+    }
+}
+
+test "when a limit starts again, in a few words" {
+    let l = Limit { span: .Session, used: 50.0, resets: 20 * HOUR + 50 * 60, long: 5 * HOUR }
+    assert l.restarts(18 * HOUR, 0, true) == "repart à 20:50" && l.restarts(18 * HOUR, 0, false) == "resets at 20:50"
+    // Half is gone in the first third.
+    assert l.warns(18 * HOUR, true, false).starts_with("vide dans ")
+    l.used = 10.0
+    assert l.warns(18 * HOUR, true, false).is_empty()
+}

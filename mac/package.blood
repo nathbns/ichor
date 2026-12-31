@@ -6,11 +6,11 @@ Package {
     ffi: Ffi {
         symbols: ["ichor_*"]
         macos: Link {
-            c_sources: ["mac.m", "icon.m", "widgets.m"]
+            c_sources: ["mac.m", "icon.m", "widgets.m", "scene.m"]
             include_dirs: ["."]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
             libs: ["sqlite3"]
-            frameworks: ["AppKit", "Carbon", "CoreText", "Foundation", "QuartzCore", "ServiceManagement"]
+            frameworks: ["AppKit", "Carbon", "CoreText", "Foundation", "IOKit", "Metal", "QuartzCore", "ServiceManagement"]
         }
     }
 }

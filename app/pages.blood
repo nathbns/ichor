@@ -110,9 +110,7 @@ fn choice(mut v: ui.View<Msg>, key: str, label: str, chosen: str, look: Look, as
             v.decorative()
             v.text("label", label, ink(mut v, 13.0, TEXT, look.ink))
             v.space()
-            if ask is .Tint {
-                dot(mut v, "drop", 10.0, look.full.top)
-            }
+            if ask is .Colour { dot(mut v, "drop", 10.0, if look.plain { look.full.deep } else { look.full.top }) }
             v.text("chosen", fit(mut v, chosen, 12.5, TEXT, 140.0), ink(mut v, 12.5, TEXT, look.soft))
             chevron(mut v, "arrows", .Down, look.faint)
         }
@@ -191,8 +189,9 @@ pub fn State.word_of(s: State, a: Ask) -> str {
         }
         .Beside => match s.prefs.beside { .Percent => pick(fr, "Ce qui reste", "What is left"), .Time => pick(fr, "Le temps avant le départ", "Time to the reset"), .Nothing => pick(fr, "Rien", "Nothing") }
         .Limit => if s.prefs.by_lowest { pick(fr, "La plus basse", "The lowest") } else { pick(fr, "La session", "The session") }
-        .Tint => {
-            for t in TINTS { if t.key == s.prefs.liquid { return pick(fr, t.fr, t.en) } }
+        .Theme => { let t = TINTS[theme_of(s.prefs.liquid)]; pick(fr, t.fr, t.en) }
+        .Colour => {
+            for t in colours_of(theme_of(s.prefs.liquid)) { if t.key == s.prefs.liquid { return pick(fr, t.fr, t.en) } }
             hex(tint_of(s.prefs.liquid))
         }
         .Every => every_word(s.prefs.every, fr)
@@ -228,7 +227,8 @@ fn settings_page(mut v: ui.View<Msg>, s: State, look: Look) {
         choice(mut v, "bar", pick(s.fr, "Icône", "Icon"), s.word_of(.Bar), look, .Bar)
         choice(mut v, "beside", pick(s.fr, "Dans l’icône", "In the icon"), s.word_of(.Beside), look, .Beside)
         choice(mut v, "limit", pick(s.fr, "Limite affichée", "Limit shown"), s.word_of(.Limit), look, .Limit)
-        choice(mut v, "liquid", pick(s.fr, "Couleur du liquide", "Colour of the liquid"), s.word_of(.Tint), look, .Tint)
+        choice(mut v, "theme", pick(s.fr, "Thème", "Theme"), s.word_of(.Theme), look, .Theme)
+        if !colours_of(theme_of(s.prefs.liquid)).is_empty() { choice(mut v, "colour", pick(s.fr, "Couleur", "Colour"), s.word_of(.Colour), look, .Colour) }
         choice(mut v, "keys", pick(s.fr, "Raccourci clavier", "Keyboard shortcut"), s.word_of(.Keys), look, .Keys)
         section(mut v, "on the desktop", pick(s.fr, "Bureau", "Desktop"), look)
         let pinned = s.on_desktop().len()
@@ -362,7 +362,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 }
 
 pub fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
-    let look = Look.of(s.dark, tint_of(s.prefs.liquid))
+    let look = s.look()
     let tint = if s.dark { ui.Color.from_rgb(0x0c1211, 0.78) } else { ui.Color.from_rgb(0xffffff, 0.72) }
     v.key(.Escape, ui.Mods {}, .Back)
     v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Refresh)
@@ -374,17 +374,22 @@ pub fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     }
     if s.page is .Form(_) { v.key(.Enter, ui.Mods {}, .Keep) }
     if s.page is .Join(_) || s.page is .Again(_) { v.key(.Enter, ui.Mods {}, .SignIn) }
-    v.col("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(tint) }) }) { mut v =>
-        match s.page {
-            .Board => board_page(mut v, s, look)
-            .Vial(i) => vial_page(mut v, i, s, look)
-            .Spend => spend_page(mut v, s, look)
-            .Settings => settings_page(mut v, s, look)
-            .Add => add_page(mut v, s, look)
-            .Widgets => widgets_page(mut v, s, look)
-            .Form(i) => form_page(mut v, i, s, look)
-            .Join(who) => join_page(mut v, who, "", s, look)
-            .Again(i) => join_page(mut v, s.seats[i].who, s.seats[i].id, s, look)
-        }
+    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(tint) }) }) { mut v => page(mut v, s, look) }
+        still_cups(mut v, WIDE, s.height(), s)
+    }
+}
+
+fn page(mut v: ui.View<Msg>, s: State, look: Look) {
+    match s.page {
+        .Board => board_page(mut v, s, look)
+        .Vial(i) => vial_page(mut v, i, s, look)
+        .Spend => spend_page(mut v, s, look)
+        .Settings => settings_page(mut v, s, look)
+        .Add => add_page(mut v, s, look)
+        .Widgets => widgets_page(mut v, s, look)
+        .Form(i) => form_page(mut v, i, s, look)
+        .Join(who) => join_page(mut v, who, "", s, look)
+        .Again(i) => join_page(mut v, s.seats[i].who, s.seats[i].id, s, look)
     }
 }

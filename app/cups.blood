@@ -1,0 +1,323 @@
+/// The limits of a tool: a large one with its words beside it, then the others, two in a row. Each is a vial in
+/// characters, or what the theme draws in its place: a cup of coffee, a bag of blood, an eye.
+/// `mac/scene.m` draws those over the page. Here is where they stand, and the words around them.
+namespace ichor
+
+/// Whether the theme has something of its own in place of the vial.
+pub fn Prefs.cups(p: Prefs) -> bool { theme_of(p.liquid) != POTION }
+
+/// The colours of the page. Around what the graphics card draws they are flat: the theme's own, and a lighter one to
+/// read.
+fn State.look(s: State) -> Look {
+    let tint = tint_of(s.prefs.liquid)
+    if !s.prefs.cups() { return Look.of(s.dark, tint) }
+    let look = Look.of(true, tint)
+    look.plain = true
+    let own = ui.Color.from_rgb(if light_of(tint) < 0.11 { shade(tint, 0.11) } else { tint }, 1.0)
+    look.full = Liquid { deep: own, top: ui.Color.mix_srgb(own, ui.Color.from_rgb(0xffffff, 1.0), 0.42) }
+    look.ink = ui.Color.from_rgb(0xf4f1ea, 1.0)
+    look.soft = look.ink.with_alpha(0.52)
+    look.faint = look.ink.with_alpha(0.4)
+    look
+}
+
+/// The number warns, whatever the colour of the theme.
+fn Look.number(look: Look, left: f64) -> ui.Color { if left < 25.0 { look.strong(look.liquid(left)) } else { look.ink } }
+
+/// Whether they are drawn: not on a Mac that cannot.
+pub fn State.has_cups(s: State) -> bool { s.prefs.cups() && !s.flat }
+
+/// Whether the board has them: not where it has to be scrolled, as they do not go along. There are vials then.
+fn State.brews(s: State) -> bool {
+    if !s.has_cups() || s.page != .Board { return false }
+    let .Some(f) = s.front() else { return false }
+    s.seats[f].reading.limits.len() <= 9 && board_height(s) <= s.room
+}
+
+// --- Where they stand ---------------------------------------------------------------------------
+
+/// One of them: its middle, half of its width, what is left, how much there is around it, 0 for nothing and 2 for
+/// everything, and where the handle of the cup points, or how high the hook of the bag is.
+@derive(Copy)
+struct Stand { x: f32, y: f32, unit: f32, left: f64, dish: f32 = 1.0, turn: f32 = 2.234 }
+
+/// How tall the part of the large one is, then of each row of the others.
+const LARGE_H: f32 = 284.0
+const ROW_OF_CUPS: f32 = 66.0
+const CELL_OF_CUP: f32 = 160.0
+
+fn limits_height(n: u64) -> f32 { if n == 0 { 0.0 } else { LARGE_H + (n / 2).to_f32() * (ROW_OF_CUPS + 4.0) + (if n > 1 { 6.0 } else { 0.0 }) } }
+
+/// The large one, on the right. The cup and the eye go out of the panel. `top` is where its part of the page begins.
+fn large_stand(theme: u64, top: f32) -> Stand {
+    if theme == BLOOD { return Stand { x: 243.0, y: top + 96.0, unit: 107.0, left: 0.0, dish: 2.0, turn: top } }
+    if theme == EYE { return Stand { x: 266.0, y: top + 140.0, unit: 131.0, left: 0.0, dish: 2.0 } }
+    Stand { x: 246.0, y: top + 142.0, unit: 84.0, left: 0.0, dish: 2.0 }
+}
+
+/// One of the others, whose cell begins here.
+fn row_stand(theme: u64, x: f32, top: f32) -> Stand {
+    let s = Stand { x: x + 38.0, y: top + ROW_OF_CUPS / 2.0, unit: 20.0, left: 0.0 }
+    if theme == BLOOD { Stand { unit: 31.0, y: s.y + 1.0, turn: top + 1.0, ..s } } else if theme == EYE { Stand { x: s.x - 2.0, unit: 28.5, ..s } } else { s }
+}
+
+/// How wide the room for the line under the words is: what is large comes close to it there.
+fn room_below(theme: u64) -> f32 { if theme == BLOOD { 136.0 } else if theme == EYE { 146.0 } else { 188.0 } }
+
+/// How wide the cup of a tile is.
+const TILE_CUP: f32 = 23.0
+
+/// The one of a tile that begins here, and is so high.
+fn tile_stand(theme: u64, x: f32, top: f32, high: f32, size: f32, left: f64) -> Stand {
+    let s = Stand { x: x + 6.0 + size / 2.0, y: top + high / 2.0 - size * 0.05, unit: size / 2.1, left, dish: 0.0 }
+    if theme == BLOOD { Stand { y: top + high / 2.0, unit: size * 0.68, turn: top + high / 2.0 - size * 0.75, ..s } } else if theme == EYE { Stand { y: top + high / 2.0, unit: size * 0.555, ..s } } else { s }
+}
+
+fn State.known_left(s: State, i: u64) -> f64 { if s.seats[i].read_at > 0 { std.num.max<f64>(s.left_of(i), 0.0) } else { 0.0 } }
+
+/// Its limits, the one that matters first.
+fn State.poured_first(s: State, seat: Seat) -> Vec<u64> {
+    let first = seat.reading.main(s.now, s.prefs.by_lowest) ?? 0
+    let out: Vec<u64> = []
+    if !seat.reading.limits.is_empty() { out.push(first) }
+    for i in 0..seat.reading.limits.len() { if i != first { out.push(i) } }
+    out
+}
+
+/// What `mac.Sys.scene` is told: see `mac/scene.h`.
+fn State.scene_of(s: State, all: Vec<Stand>) -> Vec<f32> {
+    let out: Vec<f32> = [if s.calm { 1.0 } else { 0.0 }, if s.low_power { 1.0 } else { 0.0 }, theme_of(s.prefs.liquid).to_f32(), tint_of(s.prefs.liquid).to_f32()]
+    for c in all { for one in [c.x, c.y, c.unit, (c.left / 100.0).to_f32(), c.dish, c.turn] { out.push(one) } }
+    out
+}
+
+/// Those of the board: a large one, then the other limits, then a small one for each tool.
+pub fn State.scene(s: State) -> Vec<f32> {
+    if !s.brews() { return [] }
+    let r = s.seats[s.front() ?? 0].reading
+    let tools = s.board()
+    let top = tiles_height(tools.len())
+    let theme = theme_of(s.prefs.liquid)
+    let all: Vec<Stand> = []
+    let order = s.poured_first(s.seats[s.front() ?? 0])
+    for k in 0..order.len() {
+        let left = r.limits[order[k]].left(s.now)
+        if k == 0 { all.push(Stand { left, ..large_stand(theme, top) }); continue }
+        let (line, side) = ((k - 1) / 2, (k - 1) % 2)
+        all.push(Stand { left, ..row_stand(theme, 10.0 + side.to_f32() * CELL_OF_CUP, top + LARGE_H + line.to_f32() * (ROW_OF_CUPS + 4.0)) })
+    }
+    if tools.len() > 1 {
+        let across = columns(tools.len())
+        let wide = (WIDE - 20.0 - TILE_GAP * (across - 1).to_f32()) / across.to_f32()
+        for k in 0..tools.len() {
+            if has_big(s.seats[tools[k]]) { continue }
+            all.push(tile_stand(theme, 10.0 + (k % across).to_f32() * (wide + TILE_GAP), 12.0 + (k / across).to_f32() * (TILE_H + TILE_GAP), TILE_H, TILE_CUP, s.known_left(tools[k])))
+        }
+    }
+    if all.is_empty() { [] } else { s.scene_of(all) }
+}
+
+/// They are filled again when the panel opens, for another tool and for another theme.
+fn State.scene_key(s: State) -> str { if s.front() is .Some(f) { "${s.seats[f].id} ${theme_of(s.prefs.liquid)} ${s.poured}" } else { "" } }
+
+// --- The words around them ----------------------------------------------------------------------
+
+/// "repart à 20:50", "repart sam. 12:00".
+fn Limit.restarts(l: Limit, now: i64, zone: i64, fr: bool) -> str {
+    if l.resets <= now { return lower_first(l.back(now, fr)) }
+    let at = when(l.resets, now, zone, fr)
+    let today = (l.resets + zone) / DAY == (now + zone) / DAY
+    if fr { if today { "repart à $at" } else { "repart $at" } } else if today { "resets at $at" } else { "resets $at" }
+}
+
+/// "vide dans 2 h 14", when it will not last. `short` keeps the days, or the hours.
+fn Limit.warns(l: Limit, now: i64, fr: bool, short: bool) -> str {
+    let at = l.dry_at(now)
+    if at == 0 { return "" }
+    let t = lasting(at - now, fr)
+    if short { t = t.split(" ")[0].clone() }
+    if fr { "vide dans $t" } else { "empty in $t" }
+}
+
+/// A number whose foot is `base` under the top of what it is in.
+fn foot_of(mut v: ui.View<Msg>, key: str, s: str, size: f32, wide: f32, base: f32, from: f32, color: ui.Color) {
+    let small = size
+    while small > 14.0 && v.measure_text(s, ui.Font.sized(small, STRONG)) > wide { small -= 1.0 }
+    v.spacer("over $key", .Fill, .Fixed(base - from - small * 1.025))
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(small * 1.25) }) { mut v => v.text("digits", s, ink(mut v, small, STRONG, color)) }
+}
+
+/// The vial of the board, the one of a row, and those of the widgets.
+const LARGE_VIAL: Vial = Vial { wide: 13, high: 22, size: 11.0, left: 0.0, even: -1.0 }
+const ROW_VIAL: Vial = Vial { wide: 11, high: 15, size: 4.3, left: 0.0, even: -1.0 }
+
+/// A tool and all its limits: its name and what is left beside a large vial, then a small one for each of the others.
+fn limits(mut v: ui.View<Msg>, f: u64, s: State, look: Look) {
+    let seat = s.seats[f]
+    let order = s.poured_first(seat)
+    let l = seat.reading.limits[order[0]]
+    let left = l.left(s.now)
+    v.stack("large", ui.Box { h: .Fixed(LARGE_H) }) { mut v =>
+        let bare = look
+        bare.hover = ui.Color.clear()
+        let _ = touch(mut v, "${l.name(s.fr)}, ${percent(left, s.fr)}. ${l.back(s.now, s.fr)}", 0.0, false, bare, .Go(.Vial(order[0])))
+        if !s.brews() { v.row("glass", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { top: 20.0, right: 32.0 } }) { mut v => vial(mut v, Vial { left, even: l.even(s.now), ..LARGE_VIAL }, s, look) } }
+        v.col("over", ui.Box { h: .Fill, pad: ui.Insets { left: PAD, top: 18.0 } }) { mut v =>
+            v.decorative()
+            v.row("name", ui.Box { h: .Fixed(21.0) }) { mut v => v.text("name", fit(mut v, seat.name, 16.5, STRONG, 128.0), ink(mut v, 16.5, STRONG, look.ink)) }
+            v.row("plan", ui.Box { h: .Fixed(18.0) }) { mut v => v.text("plan", fit(mut v, seat.reading.plan, 13.5, TEXT, 116.0), ink(mut v, 13.5, TEXT, look.soft)) }
+            foot_of(mut v, "left", "${whole(left)}", 74.0, 101.0, 200.0, 57.0, look.number(left))
+            v.text("which", fit(mut v, seat.reading.caption(order[0], s.fr), 15.0, MEDIUM, 120.0), ink(mut v, 15.0, MEDIUM, look.ink))
+            v.text("back", fit(mut v, l.restarts(s.now, s.zone, s.fr), 14.0, TEXT, 134.0), ink(mut v, 14.0, TEXT, look.soft))
+            let bad = l.warns(s.now, s.fr, false)
+            if !bad.is_empty() { line(mut v, "bad", bad, 14.0, MEDIUM, room_below(theme_of(s.prefs.liquid)), look.alarm) }
+        }
+    }
+    if order.len() < 2 { return }
+    v.col("others", ui.Box { h: .Fixed(limits_height(order.len()) - LARGE_H), gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        let k: u64 = 1
+        while k < order.len() {
+            v.row_at("line", k, ui.Box { h: .Fixed(ROW_OF_CUPS) }) { mut v =>
+                for i in k..std.num.min<u64>(k + 2, order.len()) { other_limit(mut v, seat, order[i], s, look) }
+            }
+            k += 2
+        }
+    }
+}
+
+fn other_limit(mut v: ui.View<Msg>, seat: Seat, i: u64, s: State, look: Look) {
+    let l = seat.reading.limits[i]
+    let left = l.left(s.now)
+    // The vial is slim: it leaves more room for the words.
+    let from: f32 = if s.brews() { 80.0 } else { 64.0 }
+    let room = CELL_OF_CUP - from - 4.0
+    v.stack_at("limit", i, ui.Box { w: .Fixed(CELL_OF_CUP), h: .Fill }) { mut v =>
+        let _ = touch(mut v, "${l.name(s.fr)}, ${percent(left, s.fr)}. ${l.back(s.now, s.fr)}", 14.0, false, look, .Go(.Vial(i)))
+        if !s.brews() { v.row("glass", ui.Box { w: .Fixed(from), h: .Fill, align: .Center, justify: .Center }) { mut v => vial(mut v, Vial { left, ..ROW_VIAL }, s, look) } }
+        v.col("over", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { left: from } }) { mut v =>
+            v.decorative()
+            v.text("left", percent(left, s.fr), ink(mut v, 19.0, STRONG, look.number(left)))
+            v.text("name", fit(mut v, seat.reading.caption(i, s.fr), 13.5, TEXT, room), ink(mut v, 13.5, TEXT, look.ink))
+            let bad = l.warns(s.now, s.fr, true)
+            if !bad.is_empty() { line(mut v, "bad", bad, 13.0, MEDIUM, room, look.alarm) } else if l.resets > s.now { line(mut v, "back", when(l.resets, s.now, s.zone, s.fr), 13.0, TEXT, room, look.soft) }
+        }
+    }
+}
+
+// --- Its widgets --------------------------------------------------------------------------------
+
+/// The one of `n` tools side by side, from the left of its place.
+fn widget_stand(theme: u64, n: u64) -> Stand {
+    let few = n < 3
+    let (x, y, unit): (f32, f32, f32) = if theme == BLOOD { if few { (118.0, 57.0, 53.0) } else { (82.0, 45.0, 41.0) } } else if theme == EYE { if few { (108.0, 54.0, 60.0) } else { (69.0, 41.0, 40.0) } } else if few { (118.0, 46.0, 50.0) } else { (68.0, 33.0, 31.0) }
+    Stand { x, y, unit, left: 0.0, turn: if theme == BLOOD { 0.0 } else { 2.234 } }
+}
+
+/// The one of a tool with all its limits. The cup goes out on the left.
+fn wide_stand(theme: u64) -> Stand {
+    if theme == BLOOD { return Stand { x: 98.0, y: 82.0, unit: 74.0, left: 0.0, turn: 0.0 } }
+    if theme == EYE { return Stand { x: 92.0, y: 82.0, unit: 86.0, left: 0.0 } }
+    Stand { x: 62.0, y: 80.0, unit: 80.0, left: 0.0, turn: 0.7 }
+}
+
+/// The same with vials: from the left of its place, and from its top.
+fn widget_vial(n: u64) -> (f32, f32, Vial) { if n < 3 { (84.0, 9.0, Vial { high: 18, size: 6.0, ..LARGE_VIAL }) } else { (53.0, 8.0, Vial { wide: 11, high: 15, size: 5.2, ..LARGE_VIAL }) } }
+
+/// How much larger than on the board the cup of a tile is.
+fn desk_cup(large: bool, n: u64) -> f32 { if large && columns(n) == 2 { 1.5 } else { 1.0 } }
+
+/// Those of a widget. They stay still.
+fn State.widget_scene(s: State, w: Widget) -> Vec<f32> {
+    if !s.has_cups() || w.id == SPENT { return [] }
+    let all: Vec<Stand> = []
+    let tools = s.board()
+    let theme = theme_of(s.prefs.liquid)
+    if w.id == EVERY_TOOL && tools.len() > 1 && !(w.wide && tools.len() < 4) {
+        let (across, _, room, high) = tiles_of(tools.len(), w.wide)
+        let size = TILE_CUP * desk_cup(w.wide && rows_of(tools.len()) < 3, tools.len())
+        for k in 0..tools.len() {
+            if has_big(s.seats[tools[k]]) { continue }
+            all.push(tile_stand(theme, 10.0 + (k % across).to_f32() * (room + TILE_GAP), 10.0 + (k / across).to_f32() * (high + TILE_GAP), high, size, s.known_left(tools[k])))
+        }
+    } else if w.id == EVERY_TOOL {
+        let c = widget_stand(theme, tools.len())
+        for k in 0..tools.len() { if !has_big(s.seats[tools[k]]) { all.push(Stand { x: c.x + k.to_f32() * (if tools.len() == 1 { SMALL } else { WIDE / tools.len().to_f32() }), left: s.known_left(tools[k]), ..c }) } }
+    } else if s.seat(w.id) is .Some(i) {
+        if !has_big(s.seats[i]) { all.push(Stand { left: s.known_left(i), ..(if w.wide && s.can_widen(w.id) { wide_stand(theme) } else { widget_stand(theme, 1) }) }) }
+    }
+    if all.is_empty() { [] } else { s.scene_of(all) }
+}
+
+/// Asks for the picture of these, for this window.
+fn State.take_still(mut s: State, mut sh: ui.Window, scene: Vec<f32>, wide: f32, high: f32) needs { ui.WindowHost, mac.Sys } {
+    s.still = ui.ImageId.none()
+    if scene.is_empty() { return }
+    let (across, down) = ((wide * 2.0 + 0.5).to_u64(), (high * 2.0 + 0.5).to_u64())
+    let px: Vec<u8> = Vec.filled(across * down * 4, 0)
+    if mac.Sys.still(scene[0..scene.len()], across.to_u32(), down.to_u32(), mut px) == 0 { s.flat = true; return }
+    s.still = sh.replace_image(ui.ImageId.none(), px[0..px.len()], across, down)
+}
+
+/// What is drawn, when it is a picture.
+fn still_cups(mut v: ui.View<Msg>, wide: f32, high: f32, s: State) {
+    if s.still.is_none() { return }
+    v.image("cups", ui.Size { w: wide, h: high }, s.still)
+    v.decorative()
+}
+
+/// One of `n` tools side by side: what is left, its name, and when it starts again or what is wrong.
+fn tool_words(mut v: ui.View<Msg>, key: str, seat: Seat, wide: f32, n: u64, s: State, look: Look) {
+    let k = seat.reading.main(s.now, s.prefs.by_lowest)
+    let left: f64 = if k is .Some(i) { seat.reading.limits[i].left(s.now) } else { 100.0 }
+    let value = if k is .Some(_) { "${whole(left)}" } else if has_big(seat) { seat.reading.notes[0].value.clone() } else { "" }
+    let short = seat.in_short(s.now, s.fr)
+    let back = if k is .Some(i) { if seat.reading.limits[i].resets > s.now { when(seat.reading.limits[i].resets, s.now, s.zone, s.fr) } else { "" } } else { "" }
+    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fill }) { mut v =>
+        if has_big(seat) { v.col("sign", ui.Box { h: .Fill, pad: ui.Insets { left: 15.0, top: 16.0 } }) { mut v => coin(mut v, 34.0, look) } } else if !s.has_cups() {
+            let (x, y, one) = widget_vial(n)
+            v.row("glass", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y } }) { mut v => vial(mut v, Vial { left: if k is .Some(_) { left } else { 0.0 }, ..one }, s, look) }
+        }
+        v.col("words", ui.Box { h: .Fill, pad: ui.Insets { left: 15.0, right: 14.0 } }) { mut v =>
+            foot_of(mut v, "left", if value.is_empty() { " " } else { value }, 38.0, if has_big(seat) { wide - 29.0 } else { 51.0 }, if n < 3 { 128.0 } else { 114.0 }, 0.0, look.number(left))
+            let more = if short.is_empty() { back } else { short }
+            let room = wide - 29.0
+            if n > 2 {
+                line(mut v, "name", short_name(mut v, seat, room), 14.0, MEDIUM, room, look.ink)
+                line(mut v, "more", more, 13.0, TEXT, room, if short.is_empty() { look.soft } else { look.alarm })
+                return
+            }
+            v.row("line", ui.Box { h: .Fixed(19.0), align: .Center, gap: 8.0 }) { mut v =>
+                let told = fit(mut v, more, 13.5, TEXT, 82.0)
+                let rest = room - 8.0 - v.measure_text(told, ui.Font.sized(13.5, TEXT))
+                v.text("name", fit(mut v, short_name(mut v, seat, rest), 14.0, MEDIUM, rest), ink(mut v, 14.0, MEDIUM, look.ink))
+                v.space()
+                v.text("more", told, ink(mut v, 13.5, TEXT, if short.is_empty() { look.soft } else { look.alarm }))
+            }
+        }
+    }
+}
+
+/// A tool with three of its limits: a line each, beside the first.
+fn limit_list(mut v: ui.View<Msg>, seat: Seat, s: State, look: Look) {
+    let order = s.poured_first(seat)
+    let n = std.num.min<u64>(order.len(), 3)
+    let from: f32 = 204.0
+    let room = WIDE - from - 14.0
+    let says = seat.says(s.now, s.fr)
+    let told = if says.is_empty() { seat.incident.clone() } else { says }
+    if !s.has_cups() { v.row("glass", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 62.0 } }) { mut v => vial(mut v, Vial { size: 6.6, left: seat.reading.limits[order[0]].left(s.now), ..LARGE_VIAL }, s, look) } }
+    v.col("list", ui.Box { h: .Fill, justify: .Center, gap: if n < 3 { 12.0 } else { 6.0 }, pad: ui.Insets { left: from, right: 14.0 } }) { mut v =>
+        if told.is_empty() { line(mut v, "name", seat.name, 14.0, MEDIUM, room, look.soft) } else { line(mut v, "name", told, 13.0, MEDIUM, room, look.alarm) }
+        for k in 0..n {
+            let l = seat.reading.limits[order[k]]
+            let left = l.left(s.now)
+            v.row_at("limit", k, ui.Box { h: .Fixed(34.0), align: .Center }) { mut v =>
+                v.row("left", ui.Box { w: .Fixed(46.0), h: .Hug }) { mut v => v.text("left", "${whole(left)}", ink(mut v, 24.0, STRONG, look.number(left))) }
+                v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    line(mut v, "which", seat.reading.caption(order[k], s.fr), 13.5, MEDIUM, room - 46.0, look.ink)
+                    if l.resets > s.now { line(mut v, "back", when(l.resets, s.now, s.zone, s.fr), 13.0, TEXT, room - 46.0, look.soft) }
+                }
+            }
+        }
+    }
+}

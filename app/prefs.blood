@@ -20,7 +20,7 @@ pub struct Prefs {
     pub beside: Beside = .Percent
     /// Show the lowest limit where there is room for one, rather than the session.
     pub by_lowest: bool = false
-    /// The colour of the liquid, as `tint_of` reads it.
+    /// The theme and its colour, as `theme_of` and `tint_of` read them.
     pub liquid: str = "potion"
     /// Seconds between two readings, or one of the two above.
     pub every: i64 = 300

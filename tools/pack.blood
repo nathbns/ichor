@@ -76,7 +76,7 @@ priv fn build(install: bool, zip: bool) needs { std.sys.Process, std.sys.Stdio, 
     std.sys.write_text("$APP/Contents/Info.plist", PLIST.trim().replace("BUNDLE_ID", BUNDLE_ID).replace("VERSION", version))?
     // The app runs its own copy of the installer to update itself.
     step("/bin/cp", ["LICENSE", "docs/install.sh", "$APP/Contents/Resources/"])?
-    step("/usr/bin/rsync", ["-a", "--exclude", "make.py", "fonts/", "$APP/Contents/Resources/fonts/"])?
+    step("/usr/bin/rsync", ["-a", "--exclude", "*.py", "fonts/", "$APP/Contents/Resources/fonts/"])?
     // Signed for this Mac only: it is not known to Apple.
     step("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", BUNDLE_ID, APP])?
     step("/usr/bin/codesign", ["--verify", "--strict", APP])?

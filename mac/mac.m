@@ -200,6 +200,10 @@ void ichor_wait(uint64_t ms) {
 
 // --- The icon ----------------------------------------------------------------------------------
 
+void ichor_cup_on(uint32_t on) {
+    ichor_cup = on != 0;
+    for (int i = 0; i < ICONS; i++) [g_vials[i] draw];
+}
 void ichor_icon(uint32_t slot, float level, const uint8_t *text, size_t text_n, const uint8_t *tip, size_t tip_n) {
     @autoreleasepool {
         if (slot >= ICONS || !g_items[0]) return;

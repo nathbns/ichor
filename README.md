@@ -23,7 +23,7 @@ Click a vial, and a curve shows how it went down and where your pace leads.
 - **90 tools**: 5 found on their own (Claude, Codex, Copilot, OpenCode Go, Cursor) and 85 to add, most of them with their key.
 
 Green is fine, orange is under 25%, red is under 10%.
-You can change the green in the settings: pick one of seven potions, or any colour you like.
+You can change the theme in the settings. Potion is the vial in characters, in any colour you like. With Coffee, a cup seen from above empties. With Blood, it is a bag on its hook, and what you use ends up on the floor. With Eye, a tired eye closes as you get to the end, and it looks at your mouse.
 
 ## Install it
 
@@ -91,7 +91,7 @@ For a larger step, choose the number in your pull request: `sh .github/version.s
 | `mac/` | what only macOS can do, in Objective-C |
 | `tools/` | builds `Ichor.app` |
 | `shots/` | takes the pictures of the pages |
-| `fonts/` | OpenMono, and `make.py`, which makes it lighter |
+| `fonts/` | OpenMono, and Familjen Grotesk for the other themes, with what makes them lighter |
 | `brand/` | the logo |
 | `docs/` | the site, and `install.sh` |
 
@@ -99,4 +99,4 @@ To add a tool, write a line in `app/tools.blood`, a function in one of the `app/
 
 ## Thanks
 
-Model prices come from [models.dev](https://models.dev). The typeface is [OpenMono](https://openmono.com) by Anomaly (OFL license, in `fonts/OFL.txt`).
+Model prices come from [models.dev](https://models.dev). The typeface is [OpenMono](https://openmono.com) by Anomaly (OFL license, in `fonts/OFL.txt`), and [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) in the other themes (OFL license, in `fonts/OFL-Familjen.txt`).

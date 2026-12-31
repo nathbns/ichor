@@ -59,11 +59,12 @@ fn sample(fr: bool, dark: bool) -> State needs { std.sys.Fs } {
     s
 }
 
-fn shot(s: State, name: str) needs { ui.WindowHost, std.sys.Stdio } {
+fn shot(mut s: State, name: str) needs { ui.WindowHost, std.sys.Stdio, mac.Sys } {
     let h = s.height()
     let theme: ui.tokens.Theme = if s.dark { .Dark } else { .Light }
     let sh = ui.Window.open(WIDE, h, "Ichor", theme, ui.SurfaceMode.Headless {})
-    for (face, style) in FACES { let _ = sh.font(face, face_file("./fonts", style), 0) }
+    for (face, style) in s.faces() { let _ = sh.font(face, face_file("./fonts", style), 0) }
+    s.take_still(mut sh, s.scene(), WIDE, h)
     let w = ui.Scene.open<Msg>(1024, WIDE, h)
     let kind = w.step_host_with(s, mut sh) { s, mut v => draw(ui.app.MAIN, s, mut v) }
     let _ = sh.present_offscreen(mut w, kind, false)
@@ -74,11 +75,12 @@ fn shot(s: State, name: str) needs { ui.WindowHost, std.sys.Stdio } {
 }
 
 /// A widget, alone.
-fn widget_shot(s: State, id: str, wide: bool, name: str) needs { ui.WindowHost, std.sys.Stdio } {
+fn widget_shot(mut s: State, id: str, wide: bool, name: str) needs { ui.WindowHost, std.sys.Stdio, mac.Sys } {
     let w = Widget { id: id.clone(), wide }
     let (across, high) = s.widget_size(w)
     let sh = ui.Window.open(across, high, "Ichor", if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, ui.SurfaceMode.Headless {})
-    for (face, style) in FACES { let _ = sh.font(face, face_file("./fonts", style), 0) }
+    for (face, style) in s.faces() { let _ = sh.font(face, face_file("./fonts", style), 0) }
+    s.take_still(mut sh, s.widget_scene(w), across, high)
     let scene = ui.Scene.open<Msg>(1024, across, high)
     let kind = scene.step_host_with(s, mut sh) { s, mut v => draw_widget(mut v, w, s) }
     let _ = sh.present_offscreen(mut scene, kind, false)
@@ -88,78 +90,141 @@ fn widget_shot(s: State, id: str, wide: bool, name: str) needs { ui.WindowHost, 
     sh.close()
 }
 
-pub fn draw_all() -> u8 needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+/// The cups: every page with coffee, then the board and a widget of each theme.
+fn draw_cups() needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, mac.Sys } {
+    for fr in [true, false] {
+        let s = sample(fr, true)
+        s.prefs.liquid = "coffee"
+        let tail: str = if fr { "fr" } else { "en" }
+        shot(mut s, "coffee-board-$tail")
+        for one in ["claude", "codex", "zai", "copilot"] {
+            widget_shot(mut s, one, false, "coffee-widget-$one-$tail")
+            widget_shot(mut s, one, true, "coffee-widget-$one-wide-$tail")
+            s.shown = s.seat(one) ?? 0
+            if one != "claude" { shot(mut s, "coffee-$one-$tail") }
+        }
+        widget_shot(mut s, EVERY_TOOL, false, "coffee-widget-all-$tail")
+        widget_shot(mut s, EVERY_TOOL, true, "coffee-widget-all-wide-$tail")
+        widget_shot(mut s, SPENT, false, "coffee-widget-spending-$tail")
+        s.shown = 0
+        s.page = .Spend
+        shot(mut s, "coffee-spend-$tail")
+        s.page = .Vial(1)
+        shot(mut s, "coffee-vial-$tail")
+        s.page = .Settings
+        shot(mut s, "coffee-settings-$tail")
+    }
+    let s = sample(false, true)
+    for (name, own) in [("potion", "potion"), ("coffee", "coffee"), ("blood", "blood"), ("eye", "eye"), ("own-potion", "#f0883a"), ("own-eye", "eye #9a6636")] {
+        s.prefs.liquid = own.clone()
+        for (at, page) in [("", Page.Board), ("-settings", .Settings), ("-spend", .Spend), ("-vial", .Vial(1))] { s.page = page; shot(mut s, "theme-$name$at") }
+        s.page = .Board
+        widget_shot(mut s, "claude", true, "theme-$name-widget-wide")
+        widget_shot(mut s, "claude", false, "theme-$name-widget")
+        widget_shot(mut s, EVERY_TOOL, true, "theme-$name-widget-all")
+        s.shown = s.seat("zai") ?? 0
+        shot(mut s, "theme-$name-three")
+        s.shown = 0
+        // Three of them side by side.
+        let three = sample(false, true)
+        three.prefs.liquid = own.clone()
+        for i in 0..three.seats.len() { if three.seats[i].id == "zai" || three.seats[i].id == "openrouter" { three.seats[i].follow = .Off } }
+        widget_shot(mut three, EVERY_TOOL, true, "theme-$name-widget-few")
+        // Alone, and with little left.
+        let few = sample(true, true)
+        few.prefs.liquid = own.clone()
+        for i in 0..few.seats.len() { if few.seats[i].id != "claude" { few.seats[i].follow = .Off } }
+        for (at, used) in [("low", 92.0f64), ("new", 0.0)] {
+            few.seats[0].reading.limits[0].used = used
+            shot(mut few, "theme-$name-$at")
+            widget_shot(mut few, EVERY_TOOL, true, "theme-$name-widget-$at")
+        }
+    }
+    let bare = State.new(true)
+    bare.dark = true
+    bare.offers = offers()
+    bare.prefs.liquid = "coffee"
+    shot(mut bare, "coffee-start")
+    bare.tools = [.Codex]
+    on_page(mut bare, .Join(.Codex))
+    shot(mut bare, "coffee-join")
+    bare.page = .Add
+    shot(mut bare, "coffee-add")
+}
+
+pub fn draw_all() -> u8 needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, mac.Sys } {
     std.sys.Fs.make_dir_all("out/shots") catch { std.sys.IoError { .. } => return 1 }
+    draw_cups()
     for dark in [true, false] {
         let s = sample(!dark, dark)
         let tail: str = if dark { "dark" } else { "light" }
-        shot(s, "board-$tail")
-        widget_shot(s, EVERY_TOOL, false, "widget-all-$tail")
-        widget_shot(s, SPENT, false, "widget-spending-$tail")
+        shot(mut s, "board-$tail")
+        widget_shot(mut s, EVERY_TOOL, false, "widget-all-$tail")
+        widget_shot(mut s, SPENT, false, "widget-spending-$tail")
         for one in ["claude", "codex", "zai", "openrouter", "copilot"] {
-            widget_shot(s, one, false, "widget-$one-$tail")
-            widget_shot(s, one, true, "widget-$one-wide-$tail")
+            widget_shot(mut s, one, false, "widget-$one-$tail")
+            widget_shot(mut s, one, true, "widget-$one-wide-$tail")
         }
         s.prefs.widgets = [Widget { id: EVERY_TOOL.clone() }, Widget { id: "claude" }]
         s.page = .Widgets
-        shot(s, "widgets-$tail")
+        shot(mut s, "widgets-$tail")
         s.page = .Vial(1)
-        shot(s, "vial-$tail")
+        shot(mut s, "vial-$tail")
         s.page = .Spend
-        shot(s, "spend-$tail")
+        shot(mut s, "spend-$tail")
         s.page = .Settings
-        shot(s, "settings-$tail")
+        shot(mut s, "settings-$tail")
         s.page = .Add
-        shot(s, "add-$tail")
+        shot(mut s, "add-$tail")
         on_page(mut s, .Form(s.offer("zai") ?? 0))
-        shot(s, "form-$tail")
+        shot(mut s, "form-$tail")
         s.page = .Board
         s.shown = s.seat("zai") ?? 0
-        shot(s, "three-$tail")
+        shot(mut s, "three-$tail")
         s.shown = s.seat("openrouter") ?? 0
-        shot(s, "money-$tail")
+        shot(mut s, "money-$tail")
         s.prefs.tools = []
         s.meet([Account { who: .Claude, id: "claude", mail: "me@home.com" }, Account { who: .Claude, id: "claude-work", mail: "me@work.com" }, Account { who: .Claude, id: "claude-client-paris", mail: "me@client.com" }])
         s.fill("claude-work", "Team 5x", [Limit { span: .Session, used: 12.0, resets: s.now + 9240, long: 5 * HOUR }, Limit { span: .Week, used: 83.0, resets: s.now + DAY, long: WEEK }], [])
         s.shown = s.seat("claude-client-paris") ?? 0
         s.seats[s.shown].here = true
         s.seats[s.shown].trouble = .SignedOut
-        shot(s, "accounts-$tail")
+        shot(mut s, "accounts-$tail")
         s.page = .Settings
-        shot(s, "accounts-settings-$tail")
+        shot(mut s, "accounts-settings-$tail")
         s.page = .Add
-        shot(s, "accounts-add-$tail")
+        shot(mut s, "accounts-add-$tail")
         s.tools = [.Claude, .Codex]
         s.browsers = [Browser { id: "com.apple.Safari", name: "Safari", at: "/Applications/Safari.app" }]
         on_page(mut s, .Join(.Claude))
-        shot(s, "join-safari-$tail")
+        shot(mut s, "join-safari-$tail")
         s.browsers = [Browser { id: "com.google.Chrome", name: "Chrome", at: "/Applications/Google Chrome.app" }]
-        shot(s, "join-$tail")
+        shot(mut s, "join-$tail")
         on_page(mut s, .Again(s.seat("claude-client-paris") ?? 0))
-        shot(s, "again-$tail")
+        shot(mut s, "again-$tail")
         on_page(mut s, .Join(.Claude))
         s.join = .Some(Join { who: .Claude, id: "claude-2", until: s.now + 60, link: true })
-        shot(s, "join-waits-$tail")
+        shot(mut s, "join-waits-$tail")
         s.join = .Some(Join { who: .Claude, id: "claude-2", twin: "me@home.com" })
-        shot(s, "join-twin-$tail")
+        shot(mut s, "join-twin-$tail")
         s.join = .None
         for i in 0..s.seats.len() { s.seats[i].follow = .Off }
         s.page = .Board
-        shot(s, "unfollowed-$tail")
+        shot(mut s, "unfollowed-$tail")
         let bare = State.new(!dark)
         bare.dark = dark
         bare.offers = offers()
-        shot(bare, "start-$tail")
+        shot(mut bare, "start-$tail")
         bare.page = .Settings
-        shot(bare, "start-settings-$tail")
+        shot(mut bare, "start-settings-$tail")
         on_page(mut bare, .Join(.Codex))
-        shot(bare, "start-install-$tail")
+        shot(mut bare, "start-install-$tail")
         bare.tools = [.Codex]
-        shot(bare, "start-join-$tail")
+        shot(mut bare, "start-join-$tail")
         on_page(mut bare, .Join(.OpenCode))
-        shot(bare, "start-key-$tail")
+        shot(mut bare, "start-key-$tail")
         on_page(mut bare, .Join(.Copilot))
-        shot(bare, "start-editor-$tail")
+        shot(mut bare, "start-editor-$tail")
     }
     0
 }
