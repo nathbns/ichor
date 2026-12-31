@@ -34,6 +34,15 @@ pub extern service Sys {
     /// The colours of the liquid of the icons, as 0xrrggbb: its top, its bottom and its surface. `kind` is 0
     /// for the usual one, 1 when little is left, 2 when almost nothing is. `dark` is for a dark menu bar.
     fn liquid(kind: u32, dark: u32, top: u32, deep: u32, line: u32) = "ichor_liquid"
+    /// A cup of coffee in place of the vial.
+    fn cup(on: u32) = "ichor_cup_on"
+    /// What the theme draws, over the words of the panel: see `scene.h`. Nothing to take it away. 0 when this Mac
+    /// cannot draw it.
+    fn scene(v: [f32], key: [u8]) -> u32 = "ichor_scene"
+    /// Gets them ready, for when the panel opens.
+    fn scene_ready() = "ichor_scene_ready"
+    /// A picture of them, red, green, blue and alpha, two pixels for a point.
+    fn still(v: [f32], wide: u32, high: u32, mut out: [u8]) -> u32 = "ichor_still"
     /// Opens the panel of macOS to choose a colour.
     fn pick_colour(now: u32) = "ichor_pick_colour"
     fn picked_colour() -> u32 = "ichor_picked_colour"

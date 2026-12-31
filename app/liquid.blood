@@ -1,26 +1,67 @@
-/// The colour of the liquid: the one you choose, and the shades made of it.
+/// The themes, the colours of those that have a choice, and the shades made of a colour.
 namespace ichor
 
 pub struct Tint { pub key: str, pub fr: str, pub en: str, pub rgb: u32 }
 
-pub const TINTS: [Tint; 7] = [
+/// The first is a vial, in characters. The others are what `mac/scene_shader.h` draws, in the same order.
+pub const TINTS: [Tint; 4] = [
     Tint { key: "potion", fr: "Potion", en: "Potion", rgb: 0x4fd12b }
-    // The red of the logo of the language Ichor is written in.
-    Tint { key: "blood", fr: "Blood", en: "Blood", rgb: 0xdc1f3a }
+    Tint { key: "coffee", fr: "Café", en: "Coffee", rgb: 0xb9733a }
+    Tint { key: "blood", fr: "Blood", en: "Blood", rgb: 0xb51d29 }
+    Tint { key: "eye", fr: "Œil", en: "Eye", rgb: 0x3f8a86 }
+]
+const POTION: u64 = 0
+const COFFEE: u64 = 1
+const BLOOD: u64 = 2
+const EYE: u64 = 3
+
+/// What can be in the vial. The key of the first is the one of the theme.
+pub const POTIONS: [Tint; 6] = [
+    Tint { key: "potion", fr: "Vert", en: "Green", rgb: 0x4fd12b }
     Tint { key: "absinthe", fr: "Absinthe", en: "Absinthe", rgb: 0xb6dc1c }
     Tint { key: "mint", fr: "Menthe", en: "Mint", rgb: 0x2fd3a7 }
     Tint { key: "lagoon", fr: "Lagon", en: "Lagoon", rgb: 0x2ba8f0 }
     Tint { key: "elixir", fr: "Élixir", en: "Elixir", rgb: 0x9a5bf5 }
     Tint { key: "philtre", fr: "Philtre", en: "Philtre", rgb: 0xf05bb5 }
 ]
+/// The colours of an eye.
+pub const EYES: [Tint; 6] = [
+    Tint { key: "eye", fr: "Lagon", en: "Lagoon", rgb: 0x3f8a86 }
+    Tint { key: "eye #4d7fae", fr: "Bleu", en: "Blue", rgb: 0x4d7fae }
+    Tint { key: "eye #6f8f4a", fr: "Vert", en: "Green", rgb: 0x6f8f4a }
+    Tint { key: "eye #9a6636", fr: "Noisette", en: "Hazel", rgb: 0x9a6636 }
+    Tint { key: "eye #7d8a90", fr: "Gris", en: "Grey", rgb: 0x7d8a90 }
+    Tint { key: "eye #a83a35", fr: "Rouge", en: "Red", rgb: 0xa83a35 }
+]
 
-/// One of `TINTS` by its key, or yours as "#4fd12b". Anything else is the first.
+/// Which of `TINTS` a setting is. It is the name of a theme, the one of a potion, a colour of yours for the potion as
+/// "#4fd12b", or an eye with its colour as "eye #4d7fae". Anything else is the first.
+pub fn theme_of(name: str) -> u64 {
+    for i in 1..TINTS.len() { if name == TINTS[i].key { return i } }
+    if name.starts_with("eye ") { EYE } else { POTION }
+}
+
+/// The colours to choose from. None for a theme that has its own.
+pub fn colours_of(theme: u64) -> Vec<Tint> {
+    let out: Vec<Tint> = []
+    if theme == POTION { for t in POTIONS { out.push(t.clone()) } }
+    if theme == EYE { for t in EYES { out.push(t.clone()) } }
+    out
+}
+
+/// The colour of a setting.
 pub fn tint_of(name: str) -> u32 {
-    for t in TINTS { if t.key == name { return t.rgb } }
-    if name.starts_with("#") && name.len() == 7 {
-        if (try std.num.parse_u64_radix(name[1..7], 16)).ok() is .Some(n) { return n.to_u32() }
-    }
-    TINTS[0].rgb
+    let theme = theme_of(name)
+    for t in colours_of(theme) { if t.key == name { return t.rgb } }
+    own_colour(if theme == EYE && name.len() > 4 { name[4..name.len()] } else { name }) ?? TINTS[theme].rgb
+}
+
+/// The same theme with a colour of yours.
+pub fn with_colour(name: str, rgb: u32) -> str { if theme_of(name) == EYE { "eye ${hex(rgb)}" } else { hex(rgb) } }
+
+fn own_colour(name: str) -> Option<u32> {
+    if !name.starts_with("#") || name.len() != 7 { return .None }
+    if (try std.num.parse_u64_radix(name[1..7], 16)).ok() is .Some(n) { .Some(n.to_u32()) } else { .None }
 }
 
 /// "#4fd12b".

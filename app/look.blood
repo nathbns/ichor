@@ -8,9 +8,13 @@ const STRONG: u8 = 18
 const ART: u8 = 19
 
 /// Which file each comes from, in the folder of the fonts.
-const FACES: [(u8, str); 4] = [(TEXT, "SemiCondensed"), (MEDIUM, "SemiCondensedMedium"), (STRONG, "SemiCondensedSemiBold"), (ART, "Regular")]
+const FACES: [(u8, str); 4] = [(TEXT, "OpenMono-SemiCondensed"), (MEDIUM, "OpenMono-SemiCondensedMedium"), (STRONG, "OpenMono-SemiCondensedSemiBold"), (ART, "OpenMono-Regular")]
+/// Familjen Grotesk, in the themes that are not in characters.
+const CUP_FACES: [(u8, str); 4] = [(TEXT, "FamiljenGrotesk-Regular"), (MEDIUM, "FamiljenGrotesk-Medium"), (STRONG, "FamiljenGrotesk-SemiBold"), (ART, "OpenMono-Regular")]
 
-fn face_file(folder: str, style: str) -> str { "$folder/OpenMono-$style.ttf" }
+fn State.faces(s: State) -> [(u8, str); 4] { if s.prefs.cups() { CUP_FACES } else { FACES } }
+
+fn face_file(folder: str, name: str) -> str { "$folder/$name.ttf" }
 
 pub const WIDE: f32 = 340.0
 const PAD: f32 = 18.0
@@ -27,6 +31,8 @@ struct Liquid { deep: ui.Color, top: ui.Color }
 @derive(Copy)
 struct Look {
     dark: bool
+    /// Nothing is drawn with characters.
+    plain: bool = false
     ink: ui.Color
     soft: ui.Color
     faint: ui.Color
@@ -70,7 +76,7 @@ fn Look.of(dark: bool, tint: u32) -> Look {
 fn Look.word(look: Look) -> ui.Color { if look.dark { look.full.top } else { look.full.deep } }
 
 /// The liquid behind something white.
-fn Look.fill(look: Look) -> ui.Color { ui.Color.mix_srgb(look.full.deep, look.full.top, if look.dark { 0.5 } else { 0.25 }) }
+fn Look.fill(look: Look) -> ui.Color { if look.plain { ui.Color.mix_srgb(look.main, look.full.deep, 0.5) } else { ui.Color.mix_srgb(look.full.deep, look.full.top, if look.dark { 0.5 } else { 0.25 }) } }
 
 /// A line of this liquid, dark enough on a light panel.
 fn Look.strong(look: Look, l: Liquid) -> ui.Color { if look.dark { l.top } else { ui.Color.mix_srgb(l.deep, l.top, 0.25) } }

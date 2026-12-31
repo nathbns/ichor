@@ -115,6 +115,8 @@ const RISE: u64 = 26
 /// Whether the liquid moves, and whether it is still rising.
 fn State.flows(s: State) -> bool {
     if s.page != .Board || s.calm || s.low_power { return false }
+    // What the graphics card draws moves on its own: only the chart has to rise.
+    if s.brews() { return s.rising() }
     if s.front() is .Some(f) { !s.seats[f].reading.limits.is_empty() } else { false }
 }
 

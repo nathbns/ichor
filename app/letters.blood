@@ -87,6 +87,13 @@ fn chart_sheet(all: Vec<f64>, chosen: u64, each: u64, rows: u64, rise: f64) -> S
     a
 }
 
+/// A day of a chart without characters. `lit` for today, or for the one under the mouse.
+fn plain_bar(mut v: ui.View<Msg>, wide: f32, tall: f32, lit: bool, look: Look) {
+    // Days that cost next to nothing would draw a line of dashes.
+    if tall < 1.5 && !lit { return }
+    v.rect("day", ui.Box { w: .Fixed(wide), h: .Fixed(std.num.max<f32>(tall, 2.0)), style: fill(mut v, if lit { look.ink } else { look.full.deep }, 0.0) })
+}
+
 /// The light that comes through a column, as in the vials.
 fn Look.behind(look: Look, lit: bool) -> ui.Gradient {
     let hue = if look.dark { look.full.deep } else { look.full.top }
@@ -106,33 +113,37 @@ fn chart(mut v: ui.View<Msg>, all: Vec<f64>, names: Vec<str>, lit: u64, high: f3
     let n = all.len()
     // 7 days, 13 months, 30 days and 90 days all fill it.
     let each = std.num.max<u64>(91 / n, 1)
-    let (step, line) = cell(mut v, TINY)
-    let gap = if each > 2 { step } else { 0.0 }
-    let side = (WIDE - step * (n * each).to_f32() + gap) / 2.0
+    let (own, line) = cell(mut v, TINY)
+    // It goes exactly from one margin to the other. Characters have their own width: the days are set around them.
+    let gap = if each < 3 { 0.0 } else if look.plain { IN / (n * each - 1).to_f32() } else { own }
+    let pitch = (IN + gap) / n.to_f32()
+    let wide = if look.plain || each < 3 { pitch - gap } else { own * (each - 1).to_f32() }
     let rows = std.num.max<u64>((high / line).to_u64(), 3)
     let most: f64 = 0.01
     for one in all { most = std.num.max<f64>(most, one) }
-    v.stack("chart", ui.Box { h: .Fixed(high), pad: ui.Insets { left: side } }) { mut v =>
+    let sheet = if look.plain { Sheet.new(0, 0) } else { chart_sheet(all, lit, each, rows, rise) }
+    v.stack("chart", ui.Box { h: .Fixed(high), pad: ui.Insets { left: PAD } }) { mut v =>
         // The ground: a day that cost next to nothing is lost in it.
-        v.col("ground", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("line", ui.Box { w: .Fixed(WIDE - side * 2.0), h: .Fixed(1.0), style: fill(mut v, look.track, 0.0) }) }
+        v.col("ground", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("line", ui.Box { w: .Fixed(IN), h: .Fixed(1.0), style: fill(mut v, look.track, 0.0) }) }
         v.row("bars", ui.Box { h: .Fill }) { mut v =>
             for i in 0..n {
-                v.stack_at("day", i, ui.Box { w: .Fixed(step * each.to_f32()), h: .Fill }) { mut v =>
+                v.stack_at("day", i, ui.Box { w: .Fixed(pitch), h: .Fill }) { mut v =>
                     let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, TEXT) })
                     v.button_box("action", names[i], .Fill, .Fill, st, .Go(page))
-                    if all[i] > 0.0 {
-                        let tall = (all[i] / most * rise).to_f32() * line * rows.to_f32()
-                        v.col("behind", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { right: gap } }) { mut v =>
+                    if all[i] <= 0.0 { return }
+                    let tall = (all[i] / most * rise).to_f32() * line * rows.to_f32()
+                    v.col("behind", ui.Box { w: .Fixed(wide), h: .Fill, justify: .End }) { mut v =>
+                        v.decorative()
+                        if look.plain { plain_bar(mut v, wide, tall, i == lit, look) } else { v.rect("light", ui.Box { w: .Fill, h: .Fixed(tall), style: v.style(ui.Style { gradient: .Some(look.behind(i == lit)) }) }) }
+                    }
+                    if !look.plain {
+                        v.col("over", ui.Box { w: .Fixed(wide), h: .Fill, justify: .End }) { mut v =>
                             v.decorative()
-                            v.rect("light", ui.Box { w: .Fill, h: .Fixed(tall), style: v.style(ui.Style { gradient: .Some(look.behind(i == lit)) }) })
+                            sheet.part(i * each, if each < 3 { each } else { each - 1 }).show(mut v, "sheet", TINY, look.full, look)
                         }
                     }
                 }
             }
-        }
-        v.col("over", ui.Box { h: .Fill, justify: .End }) { mut v =>
-            v.decorative()
-            chart_sheet(all, lit, each, rows, rise).show(mut v, "sheet", TINY, look.full, look)
         }
     }
 }
